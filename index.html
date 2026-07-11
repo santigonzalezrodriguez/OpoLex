@@ -216,12 +216,11 @@ function nl2br(str) {
 
 // Devuelve el <img> de la mascota personalizada si el usuario ha subido una,
 // o el emoji 🐐 por defecto envuelto en un span con el mismo tamaño.
+// La mascota es siempre la imagen fija del repo (icon-512.png), la misma que
+// el icono de la PWA. Para cambiarla basta con sustituir icon-192.png e
+// icon-512.png por tu propia imagen; no hace falta tocar código.
 function renderMascotVisual(emojiClass, imgClass) {
-  const custom = S.stats && S.stats.mascotImage;
-  if (custom) {
-    return `<img src="${custom}" alt="Mascota" class="${imgClass}" />`;
-  }
-  return `<span class="${emojiClass}">🐐</span>`;
+  return `<img src="./icon-512.png" alt="Mascota OpoLex" class="${imgClass}" />`;
 }
 
 // ----------------------------------------------------------------------------
@@ -299,7 +298,7 @@ const S = {
   derogatedSearchQuery: "",
 
   // Gamificación
-  stats: { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [], mascotImage: null },
+  stats: { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [] },
 
   // Lección activa
   isLessonActive: false,
@@ -609,35 +608,6 @@ function parseAndValidateQuestions(content) {
   });
 }
 
-// Redimensiona y comprime una imagen subida por el usuario a un cuadrado de
-// como máximo `maxSize` px, devuelta como data URL JPEG (para poder guardarla
-// en Firestore sin superar límites de tamaño de documento).
-function resizeImageToDataUrl(file, maxSize) {
-  return new Promise((resolve, reject) => {
-    if (!file.type.startsWith("image/")) { reject(new Error("El archivo debe ser una imagen.")); return; }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("No se pudo leer el archivo."));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error("No se pudo procesar la imagen."));
-      img.onload = () => {
-        const size = Math.min(img.width, img.height);
-        const sx = (img.width - size) / 2;
-        const sy = (img.height - size) / 2;
-        const targetSize = Math.min(maxSize, size);
-        const canvas = document.createElement("canvas");
-        canvas.width = targetSize;
-        canvas.height = targetSize;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, sx, sy, size, size, 0, 0, targetSize, targetSize);
-        resolve(canvas.toDataURL("image/jpeg", 0.85));
-      };
-      img.src = reader.result;
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 // ============================================================================
 // MOTOR DE LECCIÓN / GAMIFICACIÓN (equivalente a startLesson/checkAnswer/finishLesson)
 // ============================================================================
@@ -862,7 +832,7 @@ function renderLoadingScreen() {
   return `
   <div class="min-h-screen flex flex-col justify-center items-center p-4">
     <div class="text-center space-y-4 flex flex-col items-center">
-      <div class="text-6xl animate-bounce">🐐</div>
+      <img src="./icon-512.png" alt="OpoLex" class="w-20 h-20 rounded-full object-cover animate-bounce" />
       <div class="flex items-center justify-center space-x-2">
         <div class="w-3 h-3 bg-emerald-600 rounded-full animate-ping"></div>
         <p class="text-sm font-semibold text-slate-600">Conectando con OpoLex...</p>
@@ -876,7 +846,7 @@ function renderLoginScreen() {
   <div class="min-h-screen flex flex-col justify-center items-center p-4">
     <div class="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-8 shadow-xl text-center space-y-6 fade-in">
       <div class="space-y-2 flex flex-col items-center">
-        <div class="text-7xl animate-bounce">🐐</div>
+        <img src="./icon-512.png" alt="OpoLex" class="w-24 h-24 rounded-full object-cover animate-bounce" />
         <h1 class="text-3xl font-display font-black text-slate-900">OpoLex</h1>
         <p class="text-sm text-slate-500 font-medium">Prepara tu oposición con repetición espaciada inteligente y gamificación.</p>
       </div>
@@ -999,17 +969,14 @@ function renderDashboard() {
     <div class="lg:col-span-4 space-y-6">
       <div class="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm text-center relative overflow-hidden flex flex-col items-center">
         <div class="absolute top-0 left-0 w-full h-1.5 bg-emerald-500"></div>
-        <div class="relative w-24 h-24 flex items-center justify-center group">
+        <div class="relative w-24 h-24 flex items-center justify-center">
           ${renderMascotVisual("text-6xl", "w-24 h-24 rounded-full object-cover border-2 border-emerald-200")}
-          <button id="edit-mascot-btn" title="Cambiar imagen de la mascota" class="absolute -bottom-1 -right-1 w-8 h-8 bg-white border border-slate-200 shadow-sm rounded-full flex items-center justify-center text-sm hover:bg-slate-50">✏️</button>
-          <input type="file" id="mascot-file-input" accept="image/*" class="hidden" />
         </div>
         <h3 class="font-display font-black text-slate-800 mt-2">Tu Tutor: Opo</h3>
         <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cabra Sabia de Oposiciones</p>
         <div class="mt-4 p-4 bg-slate-50 rounded-2xl border border-slate-200 text-slate-600 text-xs leading-relaxed w-full text-left font-medium">
           <p class="whitespace-pre-line">${nl2br(S.opoMessage)}</p>
         </div>
-        ${S.stats.mascotImage ? `<button id="reset-mascot-btn" class="mt-3 text-[10px] font-bold text-slate-400 hover:text-slate-600 underline">Restaurar imagen por defecto</button>` : ""}
       </div>
 
       <div class="bg-slate-900 text-white p-6 rounded-3xl shadow-sm relative overflow-hidden">
@@ -1650,23 +1617,6 @@ function attachDynamicListeners() {
   on(".admin-sub-btn", "click", (e) => { S.adminSubTab = e.currentTarget.dataset.adminSub; render(); });
   on(".stats-mode-btn", "click", (e) => { S.statsViewMode = e.currentTarget.dataset.statsMode; render(); });
 
-  document.getElementById("edit-mascot-btn")?.addEventListener("click", () => document.getElementById("mascot-file-input")?.click());
-  document.getElementById("mascot-file-input")?.addEventListener("change", async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    try {
-      const dataUrl = await resizeImageToDataUrl(file, 320);
-      await saveUserStats({ ...S.stats, mascotImage: dataUrl });
-      toast("¡Nueva imagen de mascota guardada!", "success");
-      render();
-    } catch (err) {
-      toast("No se pudo procesar la imagen: " + (err?.message || err), "error");
-    }
-  });
-  document.getElementById("reset-mascot-btn")?.addEventListener("click", async () => {
-    await saveUserStats({ ...S.stats, mascotImage: null });
-    render();
-  });
   document.getElementById("review-failed-btn")?.addEventListener("click", () => startLesson(true));
   document.getElementById("start-lesson-btn")?.addEventListener("click", () => startLesson(false));
   document.getElementById("close-lesson-btn")?.addEventListener("click", closeLesson);
@@ -1939,7 +1889,7 @@ async function loadAllData(uid) {
   localStorage.setItem("opolex_themes_v2_cache", JSON.stringify(themes));
 
   if (remoteStats) {
-    S.stats = { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [], mascotImage: null, ...remoteStats };
+    S.stats = { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [], ...remoteStats };
   } else {
     const savedStats = localStorage.getItem("opolex_user_stats");
     if (savedStats) {
