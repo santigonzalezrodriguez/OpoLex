@@ -1,0 +1,2004 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no" />
+<title>OpoLex · Preparador de Oposiciones</title>
+<meta name="theme-color" content="#059669" />
+<meta name="description" content="Plataforma gamificada para la preparación de oposiciones, estilo Duolingo." />
+
+<!-- PWA -->
+<link rel="manifest" href="./manifest.json" />
+<link rel="icon" href="./icon-192.png" type="image/png" />
+<link rel="apple-touch-icon" href="./icon-192.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="OpoLex" />
+
+<!-- Fonts -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+
+<!-- Tailwind (utility classes only, no build step) -->
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    theme: {
+      extend: {
+        fontFamily: {
+          sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+          display: ['Outfit', 'sans-serif'],
+        },
+      }
+    }
+  }
+</script>
+
+<!-- Chart.js (replaces recharts) -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+
+<style>
+  html, body { font-family: 'Inter', ui-sans-serif, system-ui, sans-serif; background:#f8fafc; }
+  .font-display { font-family: 'Outfit', sans-serif; }
+
+  /* Duolingo-like 3D button style */
+  .duo-btn-3d {
+    position: relative;
+    transition: all 0.1s ease;
+    border-bottom-width: 4px;
+  }
+  .duo-btn-3d:active { transform: translateY(2px); border-bottom-width: 2px; }
+  .duo-card-3d { border-bottom-width: 4px; }
+
+  .fade-in { animation: fadeIn 0.25s ease both; }
+  @keyframes fadeIn {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .pop-in { animation: popIn 0.35s cubic-bezier(.34,1.56,.64,1) both; }
+  @keyframes popIn {
+    from { opacity: 0; transform: scale(0.85); }
+    to { opacity: 1; transform: scale(1); }
+  }
+  .shake { animation: shake 0.4s; }
+  @keyframes shake {
+    10%, 90% { transform: translateX(-1px); }
+    20%, 80% { transform: translateX(2px); }
+    30%, 50%, 70% { transform: translateX(-4px); }
+    40%, 60% { transform: translateX(4px); }
+  }
+
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+  .opt-btn { transition: all .12s ease; }
+  .opt-btn:active { transform: scale(0.98); }
+
+  #toast-container { position: fixed; top: 1rem; left: 50%; transform: translateX(-50%); z-index: 100; display:flex; flex-direction:column; gap:.5rem; width: 90%; max-width: 420px; }
+</style>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-800 pb-10">
+
+  <div id="root" class="min-h-screen"></div>
+  <div id="toast-container"></div>
+
+  <script type="module">
+// ============================================================================
+// OpoLex - Clon HTML/JS autocontenido (sin build step)
+// Basado en el código fuente React/TSX de github.com/santigonzalezrodriguez/OpoLex
+// Simplificaciones respecto al original (ver README-clon.md):
+//   - Login con email/contraseña (Firebase Auth) en vez de Google Sign-In.
+//   - Sin integración con Google Drive ni generación de preguntas con Gemini
+//     (ya no se usan en la app real: las preguntas se cargan a mano vía JSON).
+//   - Mascota representada con emoji 🐐 en vez de la imagen opo.png.
+// ============================================================================
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+import {
+  getAuth,
+  onAuthStateChanged,
+  createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+} from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
+import {
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  collection,
+  getDocs,
+} from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+// ----------------------------------------------------------------------------
+// Firebase config (config web pública, tomada del repo: firebase-applet-config.json)
+// La seguridad real la dan las Firestore Rules, no el secreto de esta config.
+// ----------------------------------------------------------------------------
+const firebaseConfig = {
+  projectId: "effective-relic-152015",
+  appId: "1:367512191670:web:e7573d046aecf197855c17",
+  apiKey: "AIzaSyAN9q0VqRMGU_0nHIOZ1DIdwYxAljvphtA",
+  authDomain: "effective-relic-152015.firebaseapp.com",
+  storageBucket: "effective-relic-152015.firebasestorage.app",
+  messagingSenderId: "367512191670",
+};
+const FIRESTORE_DB_ID = "ai-studio-opolingo-01dbf104-61a1-436a-830a-c3ab86c918d4";
+
+const fbApp = initializeApp(firebaseConfig);
+const auth = getAuth(fbApp);
+// initializeFirestore (en vez de getFirestore) para poder activar la caché
+// local persistente en IndexedDB: una vez que has iniciado sesión y se ha
+// sincronizado al menos una vez, la app sigue funcionando sin conexión
+// (lecturas desde la caché y escrituras en cola que se sincronizan solas
+// al recuperar internet).
+let db;
+try {
+  db = initializeFirestore(
+    fbApp,
+    { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) },
+    FIRESTORE_DB_ID
+  );
+} catch (e) {
+  // Si ya estaba inicializado (hot-reload) o el navegador no soporta IndexedDB,
+  // seguimos sin caché offline en vez de romper la app.
+  console.warn("No se pudo activar la caché offline de Firestore:", e);
+  const { getFirestore } = await import("https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js");
+  db = getFirestore(fbApp, FIRESTORE_DB_ID);
+}
+
+const ADMIN_EMAIL = "santigonzalezrodriguez@gmail.com";
+const DEFAULT_OPPOSITION_ID = "ing-tec-agri";
+
+// ----------------------------------------------------------------------------
+// Constantes de gamificación / mascota
+// ----------------------------------------------------------------------------
+const MASCOT_EMOJIS = {
+  neutral: "🐐",
+  happy: "✨🐐✨",
+  sad: "😢🐐",
+  excited: "🥳🐐",
+  thinking: "🤔🐐",
+};
+
+const MASCOT_MESSAGES = {
+  start: [
+    "¡Hola, futuro funcionario! Hoy es un gran día para entrenar tu memoria.",
+    "¿Listo para conseguir tu plaza? ¡Vamos a por ello!",
+    "¡OpoLex te da la bienvenida! El esfuerzo de hoy es el éxito de mañana.",
+  ],
+  correct: [
+    "¡Brillante! Estás dominando el temario.",
+    "¡Exacto! El tribunal no podrá contigo.",
+    "¡Espectacular! Se nota que has memorizado bien esta parte.",
+    "¡Directo al boletín oficial! ¡Excelente!",
+  ],
+  incorrect: [
+    "¡Vaya! Pero no pasa nada, cada error te enseña lo que necesitas reforzar.",
+    "¡Casi! De los errores se aprende el doble.",
+    "No te preocupes, Opo está aquí para guiarte. ¡Anota esta explicación!",
+    "¡Ánimo! El camino del opositor está lleno de pequeños aprendizajes.",
+  ],
+};
+
+function getRandomItem(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function shuffleArray(array) {
+  const shuffled = [...array];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled;
+}
+
+function escapeHtml(str) {
+  if (str === null || str === undefined) return "";
+  return String(str)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#039;");
+}
+
+function nl2br(str) {
+  return escapeHtml(str).replaceAll("\n", "<br>");
+}
+
+// Devuelve el <img> de la mascota personalizada si el usuario ha subido una,
+// o el emoji 🐐 por defecto envuelto en un span con el mismo tamaño.
+function renderMascotVisual(emojiClass, imgClass) {
+  const custom = S.stats && S.stats.mascotImage;
+  if (custom) {
+    return `<img src="${custom}" alt="Mascota" class="${imgClass}" />`;
+  }
+  return `<span class="${emojiClass}">🐐</span>`;
+}
+
+// ----------------------------------------------------------------------------
+// Toasts (sustituyen a los alert() del original para no bloquear la UI)
+// ----------------------------------------------------------------------------
+function toast(message, type = "info") {
+  const container = document.getElementById("toast-container");
+  const colors = {
+    info: "bg-slate-800",
+    success: "bg-emerald-600",
+    error: "bg-red-600",
+    warn: "bg-amber-500",
+  };
+  const el = document.createElement("div");
+  el.className = `pop-in ${colors[type] || colors.info} text-white text-sm font-semibold px-4 py-3 rounded-xl shadow-lg`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => {
+    el.style.transition = "opacity .3s";
+    el.style.opacity = "0";
+    setTimeout(() => el.remove(), 300);
+  }, 3800);
+}
+
+function confirmDialog(message) {
+  return window.confirm(message);
+}
+
+// ----------------------------------------------------------------------------
+// Estado global de la aplicación (equivalente a los useState de React)
+// ----------------------------------------------------------------------------
+const S = {
+  // Auth
+  isCheckingAuth: true,
+  user: null, // {uid, email}
+  isDemo: false,
+  authMode: "login", // 'login' | 'signup'
+  authError: null,
+  isSubmittingAuth: false,
+
+  // Navegación
+  activeTab: "learn", // 'learn' | 'admin' | 'stats' | 'derogated'
+  adminSubTab: "themes", // 'themes' | 'students'
+
+  // Oposiciones
+  oppositions: [],
+  activeOppositionId: localStorage.getItem("opolex_active_opposition_id") || DEFAULT_OPPOSITION_ID,
+  isCreatingOpposition: false,
+  isRenamingOpposition: false,
+
+  // Temas
+  themes: [],
+  selectedThemeIds: safeParseArray(localStorage.getItem("opolex_selected_theme_ids")),
+  isRandomTest: localStorage.getItem("opolex_is_random_test") === "true",
+  isThemeSelectorOpen: false,
+  themeSearchQuery: "",
+
+  // Editor de temas (admin)
+  isCreatingByJson: false,
+  isSavingByJson: false,
+  jsonParseError: null,
+  viewingQuestionsThemeId: null,
+  editingQuestion: null, // {themeId, qIndex, data}
+  isAddingQuestionsByJson: false,
+  mergeJsonThemeId: null,
+  mergeJsonError: null,
+  isMergingJson: false,
+
+  // Estudiantes (admin)
+  authorizedStudentsList: [],
+  isLoadingStudents: false,
+
+  // Estadísticas
+  statsViewMode: "global", // 'global' | 'themes'
+  derogatedSearchQuery: "",
+
+  // Gamificación
+  stats: { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [], mascotImage: null },
+
+  // Lección activa
+  isLessonActive: false,
+  currentQuestions: [],
+  currentQuestionIndex: 0,
+  selectedOptionIndex: null,
+  isQuestionAnswered: false,
+  lessonXpGained: 0,
+  lessonCorrectCount: 0,
+  lessonAnswers: {},
+  showSummaryScreen: false,
+  opoMessage: getRandomItem(MASCOT_MESSAGES.start),
+  opoEmotion: "neutral",
+};
+
+function safeParseArray(str) {
+  try {
+    const parsed = JSON.parse(str || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function isAdmin() {
+  return !!S.user && (S.user.email === ADMIN_EMAIL || S.isDemo);
+}
+
+function getActiveThemes() {
+  return S.themes.filter((t) => (t.oppositionId || DEFAULT_OPPOSITION_ID) === S.activeOppositionId);
+}
+
+function getEffectiveSelectedThemeIds() {
+  const activeThemes = getActiveThemes();
+  if (S.isRandomTest) return activeThemes.map((t) => t.id);
+  const validIds = S.selectedThemeIds.filter((id) => activeThemes.some((t) => t.id === id));
+  if (validIds.length > 0) return validIds;
+  if (activeThemes.length > 0) return [activeThemes[0].id];
+  return [];
+}
+
+function updateThemeSelection(ids, random) {
+  S.selectedThemeIds = ids;
+  S.isRandomTest = random;
+  localStorage.setItem("opolex_selected_theme_ids", JSON.stringify(ids));
+  localStorage.setItem("opolex_is_random_test", String(random));
+}
+
+// ============================================================================
+// FIRESTORE — capa de datos (equivalente a src/dbSync.ts)
+// ============================================================================
+
+function cleanUndefined(obj) {
+  if (obj === undefined || obj === null) return null;
+  if (Array.isArray(obj)) return obj.map(cleanUndefined);
+  if (typeof obj === "object") {
+    const out = {};
+    for (const k of Object.keys(obj)) {
+      if (obj[k] !== undefined) out[k] = cleanUndefined(obj[k]);
+    }
+    return out;
+  }
+  return obj;
+}
+
+async function loadUserStatsFromFirestore(uid) {
+  try {
+    const snap = await getDoc(doc(db, "users", uid, "stats", "main"));
+    return snap.exists() ? snap.data() : null;
+  } catch (e) {
+    console.error("loadUserStatsFromFirestore", e);
+    return null;
+  }
+}
+
+async function saveUserStatsToFirestore(uid, stats) {
+  try {
+    await setDoc(doc(db, "users", uid, "stats", "main"), cleanUndefined(stats));
+  } catch (e) {
+    console.error("saveUserStatsToFirestore", e);
+  }
+}
+
+async function loadOppositionsFromFirestore() {
+  try {
+    const snap = await getDocs(collection(db, "oppositions"));
+    const list = [];
+    snap.forEach((d) => list.push(d.data()));
+    if (list.length === 0) {
+      const def = { id: DEFAULT_OPPOSITION_ID, name: "Ingeniero Técnico Agrícola (Castilla-La Mancha)", createdAt: Date.now() };
+      await saveOppositionToFirestore(def);
+      list.push(def);
+    }
+    return list.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  } catch (e) {
+    console.error("loadOppositionsFromFirestore", e);
+    return [{ id: DEFAULT_OPPOSITION_ID, name: "Ingeniero Técnico Agrícola (Castilla-La Mancha)" }];
+  }
+}
+
+async function saveOppositionToFirestore(opp) {
+  try {
+    await setDoc(doc(db, "oppositions", opp.id), opp);
+  } catch (e) {
+    console.error("saveOppositionToFirestore", e);
+    throw e;
+  }
+}
+
+async function deleteOppositionFromFirestore(id) {
+  try {
+    await deleteDoc(doc(db, "oppositions", id));
+  } catch (e) {
+    console.error("deleteOppositionFromFirestore", e);
+  }
+}
+
+async function loadGlobalThemesFromFirestore() {
+  try {
+    const snap = await getDocs(collection(db, "global_themes"));
+    if (snap.empty) return [];
+    const themes = [];
+    snap.forEach((d) => {
+      const t = d.data();
+      themes.push({ ...t, oppositionId: t.oppositionId || DEFAULT_OPPOSITION_ID });
+    });
+    return themes.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  } catch (e) {
+    console.error("loadGlobalThemesFromFirestore", e);
+    return [];
+  }
+}
+
+async function saveGlobalThemeToFirestore(theme) {
+  try {
+    const final = { ...theme, oppositionId: theme.oppositionId || DEFAULT_OPPOSITION_ID };
+    await setDoc(doc(db, "global_themes", theme.id), cleanUndefined(final));
+  } catch (e) {
+    console.error("saveGlobalThemeToFirestore", e);
+    throw e;
+  }
+}
+
+async function deleteGlobalThemeFromFirestore(themeId) {
+  try {
+    await deleteDoc(doc(db, "global_themes", themeId));
+  } catch (e) {
+    console.error("deleteGlobalThemeFromFirestore", e);
+  }
+}
+
+async function checkIfEmailAuthorized(email) {
+  const normalized = email.toLowerCase().trim();
+  if (normalized === ADMIN_EMAIL) return true;
+  const cacheKey = `opolex_authorized_${normalized}`;
+  try {
+    const snap = await getDoc(doc(db, "authorized_emails", normalized));
+    const authorized = snap.exists();
+    // Guardamos el veredicto para poder seguir entrando sin conexión más adelante.
+    localStorage.setItem(cacheKey, authorized ? "1" : "0");
+    return authorized;
+  } catch (e) {
+    console.error("checkIfEmailAuthorized", e);
+    // Sin conexión y sin caché de Firestore para este documento: usamos el
+    // último veredicto conocido en vez de bloquear el acceso de alguien que
+    // ya estaba autorizado y solo está offline.
+    const cached = localStorage.getItem(cacheKey);
+    if (cached !== null) return cached === "1";
+    return false;
+  }
+}
+
+async function addAuthorizedEmail(email, oppositionId) {
+  const normalized = email.toLowerCase().trim();
+  await setDoc(doc(db, "authorized_emails", normalized), {
+    email: normalized,
+    oppositionId: oppositionId || DEFAULT_OPPOSITION_ID,
+    authorizedAt: Date.now(),
+  });
+}
+
+async function removeAuthorizedEmail(email) {
+  await deleteDoc(doc(db, "authorized_emails", email.toLowerCase().trim()));
+}
+
+async function loadAuthorizedStudents() {
+  try {
+    const snap = await getDocs(collection(db, "authorized_emails"));
+    const list = [];
+    snap.forEach((d) => {
+      const data = d.data();
+      if (data?.email) list.push({ email: data.email, oppositionId: data.oppositionId || DEFAULT_OPPOSITION_ID, authorizedAt: data.authorizedAt });
+    });
+    return list;
+  } catch (e) {
+    console.error("loadAuthorizedStudents", e);
+    return [];
+  }
+}
+
+// Guarda la lista completa de temas: estado local + Firestore (solo admin puede escribir global_themes)
+async function saveThemesList(newThemes) {
+  S.themes = newThemes;
+  if (isAdmin()) {
+    try {
+      await Promise.all(newThemes.map((t) => saveGlobalThemeToFirestore(t)));
+    } catch (e) {
+      toast("Error al guardar en Firestore: " + (e?.message || e), "error");
+    }
+  }
+}
+
+async function saveUserStats(newStats) {
+  S.stats = newStats;
+  localStorage.setItem("opolex_user_stats", JSON.stringify(newStats));
+  if (S.user && !S.isDemo) {
+    await saveUserStatsToFirestore(S.user.uid, newStats);
+  }
+}
+
+// ============================================================================
+// Parseo y validación de preguntas JSON (equivalente a parseAndValidateQuestions)
+// ============================================================================
+function parseAndValidateQuestions(content) {
+  const cleanContent = (content || "").trim();
+  if (!cleanContent) throw new Error("El contenido no puede estar vacío.");
+
+  let parsed = null;
+  try {
+    parsed = JSON.parse(cleanContent);
+  } catch (e) {
+    parsed = null;
+  }
+
+  let rawItems = [];
+  if (parsed) {
+    if (Array.isArray(parsed)) {
+      rawItems = parsed;
+    } else if (parsed && typeof parsed === "object") {
+      const keys = Object.keys(parsed);
+      const arrayKey = keys.find((k) => Array.isArray(parsed[k]));
+      rawItems = arrayKey ? parsed[arrayKey] : [parsed];
+    }
+  } else {
+    // Parser avanzado de bloques (soporta varios JSON pegados seguidos, o con ```json)
+    let cleanText = cleanContent.replace(/```json/gi, "").replace(/```/g, "").trim();
+    let i = 0;
+    while (i < cleanText.length) {
+      const char = cleanText[i];
+      if (char === "[" || char === "{") {
+        const startChar = char;
+        const endChar = char === "[" ? "]" : "}";
+        let bracketCount = 1;
+        let inString = false;
+        let escape = false;
+        let j = i + 1;
+        while (j < cleanText.length && bracketCount > 0) {
+          const c = cleanText[j];
+          if (escape) escape = false;
+          else if (c === "\\") escape = true;
+          else if (c === '"') inString = !inString;
+          else if (!inString) {
+            if (c === startChar) bracketCount++;
+            else if (c === endChar) bracketCount--;
+          }
+          j++;
+        }
+        if (bracketCount === 0) {
+          const candidate = cleanText.substring(i, j);
+          try {
+            const blockParsed = JSON.parse(candidate);
+            if (Array.isArray(blockParsed)) rawItems.push(...blockParsed);
+            else rawItems.push(blockParsed);
+          } catch (err) {
+            /* ignorar bloque inválido */
+          }
+          i = j - 1;
+        }
+      }
+      i++;
+    }
+  }
+
+  rawItems = rawItems.filter((item) => item && typeof item === "object");
+  if (rawItems.length === 0) {
+    throw new Error('No se encontraron preguntas u objetos JSON válidos. Asegúrate de que tengan los campos "questionText", "options", "correctOptionIndex" y "explanation".');
+  }
+
+  return rawItems.map((item, idx) => {
+    if (!item.questionText) throw new Error(`La pregunta en la posición ${idx + 1} no tiene el campo obligatorio "questionText".`);
+    if (!Array.isArray(item.options) || item.options.length < 2) throw new Error(`La pregunta "${String(item.questionText).slice(0, 30)}..." debe tener al menos 2 opciones en "options".`);
+    if (typeof item.correctOptionIndex !== "number" || item.correctOptionIndex < 0 || item.correctOptionIndex >= item.options.length) throw new Error(`La pregunta "${String(item.questionText).slice(0, 30)}..." tiene un "correctOptionIndex" inválido.`);
+    if (!item.explanation) throw new Error(`La pregunta "${String(item.questionText).slice(0, 30)}..." no tiene el campo obligatorio "explanation".`);
+
+    return {
+      id: item.id || `q_json_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`,
+      questionText: item.questionText,
+      options: item.options,
+      correctOptionIndex: item.correctOptionIndex,
+      explanation: item.explanation,
+      hint: item.hint || "Lee atentamente las opciones de respuesta.",
+      wrongOptionsExplanations: Array.isArray(item.wrongOptionsExplanations) ? item.wrongOptionsExplanations : undefined,
+      isDerogated: !!item.isDerogated,
+      isModifiedByPreparador: !!item.isModifiedByPreparador,
+      lastModifiedAt: item.lastModifiedAt || Date.now(),
+    };
+  });
+}
+
+// Redimensiona y comprime una imagen subida por el usuario a un cuadrado de
+// como máximo `maxSize` px, devuelta como data URL JPEG (para poder guardarla
+// en Firestore sin superar límites de tamaño de documento).
+function resizeImageToDataUrl(file, maxSize) {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith("image/")) { reject(new Error("El archivo debe ser una imagen.")); return; }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("No se pudo leer el archivo."));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("No se pudo procesar la imagen."));
+      img.onload = () => {
+        const size = Math.min(img.width, img.height);
+        const sx = (img.width - size) / 2;
+        const sy = (img.height - size) / 2;
+        const targetSize = Math.min(maxSize, size);
+        const canvas = document.createElement("canvas");
+        canvas.width = targetSize;
+        canvas.height = targetSize;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, sx, sy, size, size, 0, 0, targetSize, targetSize);
+        resolve(canvas.toDataURL("image/jpeg", 0.85));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+// ============================================================================
+// MOTOR DE LECCIÓN / GAMIFICACIÓN (equivalente a startLesson/checkAnswer/finishLesson)
+// ============================================================================
+
+function startLesson(isReviewMode = false) {
+  S.isLessonActive = true;
+  S.currentQuestionIndex = 0;
+  S.selectedOptionIndex = null;
+  S.isQuestionAnswered = false;
+  S.lessonXpGained = 0;
+  S.lessonCorrectCount = 0;
+  S.lessonAnswers = {};
+  S.showSummaryScreen = false;
+
+  if (isReviewMode) {
+    const activeWrong = (S.stats.failedQuestions || []).filter((item) => !item.question.isDerogated);
+    if (activeWrong.length === 0) {
+      toast("¡No tienes preguntas falladas activas para repasar!", "warn");
+      S.isLessonActive = false;
+      render();
+      return;
+    }
+    S.currentQuestions = shuffleArray(activeWrong).slice(0, 10).map((item) => item.question);
+    S.opoEmotion = "neutral";
+    S.opoMessage = "¡Listo! Vamos a repasar esos conceptos que se te resistían. ¡Mucho ánimo!";
+    render();
+    return;
+  }
+
+  const activeIds = getEffectiveSelectedThemeIds();
+  if (activeIds.length === 0) {
+    toast('Por favor, selecciona o crea un tema primero en "Mis Temas".', "warn");
+    S.isLessonActive = false;
+    render();
+    return;
+  }
+
+  let allQuestions = [];
+  const selectedThemes = S.themes.filter((t) => activeIds.includes(t.id));
+  selectedThemes.forEach((theme) => {
+    (theme.questionsList || []).forEach((q) => {
+      if (!q.isDerogated) allQuestions.push({ ...q, themeId: theme.id, themeTitle: theme.title });
+    });
+  });
+
+  if (allQuestions.length === 0) {
+    toast('No hay preguntas disponibles en los temas seleccionados. Añade preguntas desde "Mis Temas".', "error");
+    S.isLessonActive = false;
+    render();
+    return;
+  }
+
+  const studyCounts = selectedThemes.reduce((acc, t) => {
+    const count = S.stats.history.filter((h) => h.themeId === t.id || h.themeTitle === t.title).reduce((sum, h) => sum + h.totalQuestions, 0);
+    acc[t.id] = count;
+    return acc;
+  }, {});
+
+  const failedPool = [];
+  const regularPool = [];
+  allQuestions.forEach((q) => {
+    const isFailed = (S.stats.failedQuestions || []).some((f) => f.question.questionText === q.questionText);
+    (isFailed ? failedPool : regularPool).push(q);
+  });
+
+  const shuffledFailed = shuffleArray(failedPool);
+  const shuffledRegular = shuffleArray(regularPool).sort((a, b) => (studyCounts[a.themeId] || 0) - (studyCounts[b.themeId] || 0));
+
+  const selectedFailed = shuffledFailed.slice(0, 5);
+  const neededRegular = 10 - selectedFailed.length;
+  const selectedRegular = shuffledRegular.slice(0, neededRegular);
+
+  S.currentQuestions = shuffleArray([...selectedFailed, ...selectedRegular]);
+  S.opoEmotion = "excited";
+  S.opoMessage = getRandomItem(MASCOT_MESSAGES.start);
+  render();
+}
+
+function checkAnswer(index) {
+  if (S.isQuestionAnswered) return;
+  S.selectedOptionIndex = index;
+  const currentQ = S.currentQuestions[S.currentQuestionIndex];
+  const correct = index === currentQ.correctOptionIndex;
+  S.isQuestionAnswered = true;
+
+  S.lessonAnswers[currentQ.id] = correct;
+
+  if (correct) {
+    S.opoEmotion = "happy";
+    S.opoMessage = getRandomItem(MASCOT_MESSAGES.correct) + `\n\n📝 Explicación: ${currentQ.explanation}`;
+    S.lessonXpGained += 10;
+    S.lessonCorrectCount += 1;
+
+    const updatedFailed = (S.stats.failedQuestions || []).filter((f) => f.question.questionText !== currentQ.questionText);
+    if (updatedFailed.length !== (S.stats.failedQuestions || []).length) {
+      saveUserStats({ ...S.stats, failedQuestions: updatedFailed });
+    }
+  } else {
+    S.opoEmotion = "sad";
+    S.opoMessage = getRandomItem(MASCOT_MESSAGES.incorrect) + `\n\n📝 Explicación: ${currentQ.explanation}`;
+
+    const updatedFailed = [...(S.stats.failedQuestions || [])];
+    const idx = updatedFailed.findIndex((f) => f.question.questionText === currentQ.questionText);
+    if (idx === -1) {
+      updatedFailed.push({ question: currentQ, themeTitle: currentQ.themeTitle || "Temario General", attemptsCount: 1, themeId: currentQ.themeId });
+    } else {
+      updatedFailed[idx].attemptsCount += 1;
+    }
+    saveUserStats({ ...S.stats, failedQuestions: updatedFailed });
+  }
+  render();
+}
+
+function nextQuestion() {
+  S.selectedOptionIndex = null;
+  S.isQuestionAnswered = false;
+  if (S.currentQuestionIndex + 1 < S.currentQuestions.length) {
+    S.currentQuestionIndex += 1;
+    S.opoEmotion = "neutral";
+    S.opoMessage = "¡Siguiente pregunta! Tómate tu tiempo para leer el enunciado.";
+  } else {
+    finishLesson();
+  }
+  render();
+}
+
+function finishLesson() {
+  S.showSummaryScreen = true;
+  S.opoEmotion = "excited";
+
+  const todayStr = new Date().toISOString().split("T")[0];
+  let newStreak = S.stats.streak;
+  if (S.stats.lastPlayedDate) {
+    const diffDays = Math.ceil(Math.abs(new Date(todayStr) - new Date(S.stats.lastPlayedDate)) / 86400000);
+    if (diffDays === 1) newStreak += 1;
+    else if (diffDays > 1) newStreak = 1;
+  } else {
+    newStreak = 1;
+  }
+
+  const themeGroups = {};
+  S.currentQuestions.forEach((q) => {
+    const tid = q.themeId || "unknown";
+    const ttitle = q.themeTitle || "Temario General";
+    const wasCorrect = !!S.lessonAnswers[q.id];
+    if (!themeGroups[tid]) themeGroups[tid] = { total: 0, correct: 0, themeTitle: ttitle };
+    themeGroups[tid].total += 1;
+    if (wasCorrect) themeGroups[tid].correct += 1;
+  });
+
+  const newHistoryItems = Object.entries(themeGroups).map(([tid, group]) => ({
+    date: todayStr,
+    xpGained: 10 * group.correct,
+    correctAnswers: group.correct,
+    totalQuestions: group.total,
+    themeTitle: group.themeTitle,
+    themeId: tid,
+  }));
+
+  const updatedStats = {
+    ...S.stats,
+    xp: S.stats.xp + S.lessonXpGained,
+    streak: newStreak,
+    lastPlayedDate: todayStr,
+    history: [...newHistoryItems, ...S.stats.history].slice(0, 50),
+  };
+  saveUserStats(updatedStats);
+}
+
+function closeLesson() {
+  S.isLessonActive = false;
+  S.showSummaryScreen = false;
+  S.currentQuestions = [];
+  render();
+}
+
+function removeFailedQuestion(qIndex) {
+  const updated = [...S.stats.failedQuestions];
+  updated.splice(qIndex, 1);
+  saveUserStats({ ...S.stats, failedQuestions: updated });
+  render();
+}
+
+function getWeeklyStatsData() {
+  const dataMap = {};
+  const last7 = Array.from({ length: 7 }).map((_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - i);
+    return d.toISOString().split("T")[0];
+  }).reverse();
+  last7.forEach((d) => (dataMap[d] = { date: d, xp: 0, correct: 0, total: 0 }));
+  S.stats.history.forEach((h) => {
+    if (dataMap[h.date]) {
+      dataMap[h.date].xp += h.xpGained;
+      dataMap[h.date].correct += h.correctAnswers;
+      dataMap[h.date].total += h.totalQuestions;
+    }
+  });
+  return last7.map((d) => dataMap[d]);
+}
+
+// ============================================================================
+// RENDER — construcción de la interfaz (sin frameworks, innerHTML + eventos delegados)
+// ============================================================================
+
+function render() {
+  const root = document.getElementById("root");
+  if (S.isCheckingAuth) {
+    root.innerHTML = renderLoadingScreen();
+    return;
+  }
+  if (!S.user) {
+    root.innerHTML = renderLoginScreen();
+    attachAuthFormListeners();
+    return;
+  }
+  root.innerHTML = renderAppShell();
+  attachDynamicListeners();
+}
+
+function renderLoadingScreen() {
+  return `
+  <div class="min-h-screen flex flex-col justify-center items-center p-4">
+    <div class="text-center space-y-4 flex flex-col items-center">
+      <div class="text-6xl animate-bounce">🐐</div>
+      <div class="flex items-center justify-center space-x-2">
+        <div class="w-3 h-3 bg-emerald-600 rounded-full animate-ping"></div>
+        <p class="text-sm font-semibold text-slate-600">Conectando con OpoLex...</p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderLoginScreen() {
+  return `
+  <div class="min-h-screen flex flex-col justify-center items-center p-4">
+    <div class="max-w-md w-full bg-white border border-slate-200 rounded-3xl p-8 shadow-xl text-center space-y-6 fade-in">
+      <div class="space-y-2 flex flex-col items-center">
+        <div class="text-7xl animate-bounce">🐐</div>
+        <h1 class="text-3xl font-display font-black text-slate-900">OpoLex</h1>
+        <p class="text-sm text-slate-500 font-medium">Prepara tu oposición con repetición espaciada inteligente y gamificación.</p>
+      </div>
+
+      ${S.authError ? `
+      <div class="bg-red-50 border border-red-200 text-red-800 rounded-2xl p-4 text-xs font-medium text-left space-y-1">
+        <p class="font-bold flex items-center gap-1.5"><span>⚠️</span> ${escapeHtml(S.authMode === "login" ? "Error de acceso" : "No se pudo crear la cuenta")}</p>
+        <p>${escapeHtml(S.authError)}</p>
+      </div>` : ""}
+
+      <div class="bg-slate-100 p-1.5 rounded-xl flex gap-1">
+        <button data-auth-mode="login" class="flex-1 py-2 rounded-lg text-sm font-bold transition-all ${S.authMode === "login" ? "bg-white text-emerald-600 shadow-xs" : "text-slate-500"}">Iniciar sesión</button>
+        <button data-auth-mode="signup" class="flex-1 py-2 rounded-lg text-sm font-bold transition-all ${S.authMode === "signup" ? "bg-white text-emerald-600 shadow-xs" : "text-slate-500"}">Crear cuenta</button>
+      </div>
+
+      <form id="auth-form" class="space-y-3 text-left">
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Correo electrónico</label>
+          <input type="email" id="auth-email" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500" placeholder="tucorreo@ejemplo.com" />
+        </div>
+        <div>
+          <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-1">Contraseña</label>
+          <input type="password" id="auth-password" required minlength="6" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500" placeholder="Mínimo 6 caracteres" />
+        </div>
+        <button type="submit" ${S.isSubmittingAuth ? "disabled" : ""} class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3.5 px-4 rounded-xl shadow-md border-b-4 border-emerald-800 active:border-b-0 transition-all cursor-pointer disabled:opacity-50">
+          ${S.isSubmittingAuth ? "Procesando..." : S.authMode === "login" ? "Iniciar Sesión" : "Crear Cuenta"}
+        </button>
+      </form>
+
+      <button id="demo-login-btn" class="w-full bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-3 px-4 rounded-xl border border-slate-200 transition-colors cursor-pointer text-sm">
+        Entrar como Invitado (Demo local, sin nube)
+      </button>
+
+      <p class="text-[10px] text-slate-400">* El acceso requiere que tu preparador haya registrado tu correo previamente.</p>
+    </div>
+  </div>`;
+}
+
+function renderAppShell() {
+  const activeOpp = S.oppositions.find((o) => o.id === S.activeOppositionId);
+  const admin = isAdmin();
+  return `
+  <div class="min-h-screen pb-16">
+    <header class="sticky top-0 z-40 bg-white border-b border-slate-200 shadow-xs px-4 py-3">
+      <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+        <div class="flex items-center space-x-3 min-w-0">
+          <div class="shrink-0 w-9 h-9 flex items-center justify-center">${renderMascotVisual("text-3xl", "w-9 h-9 rounded-full object-cover")}</div>
+          <div class="min-w-0">
+            <h1 class="text-xl font-display font-bold text-slate-900 flex items-center space-x-1.5">
+              <span>OpoLex</span>
+            </h1>
+            <p class="text-[10px] text-emerald-700 font-bold tracking-wider uppercase truncate max-w-[160px] sm:max-w-none" title="${escapeHtml(activeOpp?.name || "")}">
+              ${escapeHtml(activeOpp?.name || "Academia de Oposiciones")}
+            </p>
+          </div>
+        </div>
+        <div class="flex items-center space-x-3 sm:space-x-4 shrink-0">
+          <div class="flex items-center space-x-1" title="Racha de estudio diaria">
+            <span>🔥</span>
+            <span class="font-display font-bold text-slate-800 text-sm">${S.stats.streak} d</span>
+          </div>
+          <div class="flex items-center space-x-1" title="Puntos de experiencia">
+            <span>⭐</span>
+            <span class="font-display font-bold text-slate-800 text-sm">${S.stats.xp} XP</span>
+          </div>
+          <div class="flex items-center space-x-2 border-l pl-3 sm:pl-4 border-slate-200">
+            <div class="w-7 h-7 rounded-full bg-slate-200 flex items-center justify-center font-bold text-xs text-slate-700">
+              ${escapeHtml((S.user.email || "?").slice(0, 1).toUpperCase())}
+            </div>
+            <span class="text-xs text-slate-600 font-semibold hidden sm:inline truncate max-w-[150px]" title="${escapeHtml(S.user.email)}">
+              ${admin ? "Preparador (Admin)" : escapeHtml((S.user.email || "").split("@")[0])}
+            </span>
+            <button id="logout-btn" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg transition-colors ml-1" title="Cerrar sesión">⏻</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <main class="max-w-6xl mx-auto px-4 py-6 sm:py-8">
+      ${S.isLessonActive ? renderLessonPanel() : renderDashboard()}
+    </main>
+
+    ${S.isThemeSelectorOpen ? renderThemeSelectorModal() : ""}
+    ${S.viewingQuestionsThemeId ? renderQuestionsViewerModal() : ""}
+    ${S.editingQuestion ? renderEditQuestionModal() : ""}
+  </div>`;
+}
+
+function renderDashboard() {
+  const admin = isAdmin();
+  const activeThemes = getActiveThemes();
+  const derogatedCount = activeThemes.reduce((sum, t) => sum + (t.questionsList || []).filter((q) => q.isDerogated || q.isModifiedByPreparador).length, 0);
+
+  return `
+  <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 fade-in">
+    <div class="lg:col-span-8 space-y-6">
+      <div class="flex bg-slate-100 p-1.5 rounded-xl gap-1 overflow-x-auto">
+        <button data-tab="learn" class="tab-btn flex-1 flex items-center justify-center space-x-2 py-2.5 rounded-lg text-sm font-semibold transition-all whitespace-nowrap px-3 ${S.activeTab === "learn" ? "bg-white text-emerald-600 shadow-xs border border-slate-100" : "text-slate-600 hover:text-slate-900"}">
+          <span>📘</span><span>Aprender</span>
+        </button>
+        ${admin ? `
+        <button data-tab="admin" class="tab-btn flex-1 flex items-center justify-center space-x-2 py-2.5 rounded-lg text-sm font-semibold transition-all whitespace-nowrap px-3 ${S.activeTab === "admin" ? "bg-white text-emerald-600 shadow-xs border border-slate-100" : "text-slate-600 hover:text-slate-900"}">
+          <span>☁️</span><span>Mis Temas</span>
+        </button>` : ""}
+        <button data-tab="stats" class="tab-btn flex-1 flex items-center justify-center space-x-2 py-2.5 rounded-lg text-sm font-semibold transition-all whitespace-nowrap px-3 ${S.activeTab === "stats" ? "bg-white text-emerald-600 shadow-xs border border-slate-100" : "text-slate-600 hover:text-slate-900"}">
+          <span>📈</span><span>Estadísticas</span>
+        </button>
+        <button data-tab="derogated" class="tab-btn flex-1 flex items-center justify-center space-x-2 py-2.5 rounded-lg text-sm font-semibold transition-all relative whitespace-nowrap px-3 ${S.activeTab === "derogated" ? "bg-white text-emerald-600 shadow-xs border border-slate-100" : "text-slate-600 hover:text-slate-900"}">
+          <span>⚠️</span><span class="hidden sm:inline">Modificaciones / </span><span>Derogadas</span>
+          ${derogatedCount > 0 ? `<span class="absolute -top-1 -right-1 bg-amber-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">${derogatedCount}</span>` : ""}
+        </button>
+      </div>
+
+      ${S.activeTab === "learn" ? renderLearnTab() : ""}
+      ${S.activeTab === "admin" && admin ? renderAdminTab() : ""}
+      ${S.activeTab === "stats" ? renderStatsTab() : ""}
+      ${S.activeTab === "derogated" ? renderDerogatedTab() : ""}
+    </div>
+
+    <div class="lg:col-span-4 space-y-6">
+      <div class="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm text-center relative overflow-hidden flex flex-col items-center">
+        <div class="absolute top-0 left-0 w-full h-1.5 bg-emerald-500"></div>
+        <div class="relative w-24 h-24 flex items-center justify-center group">
+          ${renderMascotVisual("text-6xl", "w-24 h-24 rounded-full object-cover border-2 border-emerald-200")}
+          <button id="edit-mascot-btn" title="Cambiar imagen de la mascota" class="absolute -bottom-1 -right-1 w-8 h-8 bg-white border border-slate-200 shadow-sm rounded-full flex items-center justify-center text-sm hover:bg-slate-50">✏️</button>
+          <input type="file" id="mascot-file-input" accept="image/*" class="hidden" />
+        </div>
+        <h3 class="font-display font-black text-slate-800 mt-2">Tu Tutor: Opo</h3>
+        <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Cabra Sabia de Oposiciones</p>
+        <div class="mt-4 p-4 bg-slate-50 rounded-2xl border border-slate-200 text-slate-600 text-xs leading-relaxed w-full text-left font-medium">
+          <p class="whitespace-pre-line">${nl2br(S.opoMessage)}</p>
+        </div>
+        ${S.stats.mascotImage ? `<button id="reset-mascot-btn" class="mt-3 text-[10px] font-bold text-slate-400 hover:text-slate-600 underline">Restaurar imagen por defecto</button>` : ""}
+      </div>
+
+      <div class="bg-slate-900 text-white p-6 rounded-3xl shadow-sm relative overflow-hidden">
+        <div class="absolute -right-6 -bottom-6 w-24 h-24 bg-slate-800 rounded-full opacity-20"></div>
+        <div class="text-3xl mb-2">🔥</div>
+        <h4 class="font-display font-bold text-lg">Objetivo Diario</h4>
+        <p class="text-xs text-slate-300 mt-1 leading-relaxed">Completa al menos 1 lección al día para mantener encendido tu fuego de estudio.</p>
+        <div class="mt-4 bg-slate-800 rounded-full h-2 overflow-hidden">
+          <div class="bg-amber-500 h-full rounded-full" style="width:${S.stats.lastPlayedDate === new Date().toISOString().split("T")[0] ? "100%" : "0%"}"></div>
+        </div>
+        <p class="text-[10px] text-slate-400 mt-1.5 font-bold tracking-wider uppercase">
+          ${S.stats.lastPlayedDate === new Date().toISOString().split("T")[0] ? "¡Objetivo de hoy completado!" : "Sin estudiar hoy"}
+        </p>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderLearnTab() {
+  const activeThemes = getActiveThemes();
+  const effectiveIds = getEffectiveSelectedThemeIds();
+
+  let sessionInfo = "";
+  if (activeThemes.length > 0 && effectiveIds.length > 0) {
+    let title, description, totalQuestionsCount;
+    if (S.isRandomTest) {
+      title = "Test Aleatorio General";
+      description = "Sesión de examen aleatoria con todos tus temas";
+      totalQuestionsCount = activeThemes.reduce((s, t) => s + (t.questionsList || []).length, 0);
+    } else if (effectiveIds.length > 1) {
+      title = `${effectiveIds.length} Temas Seleccionados`;
+      description = "Sesión combinada con priorización inteligente";
+      totalQuestionsCount = activeThemes.filter((t) => effectiveIds.includes(t.id)).reduce((s, t) => s + (t.questionsList || []).length, 0);
+    } else {
+      const t = activeThemes.find((t) => t.id === effectiveIds[0]);
+      title = t ? t.title : "";
+      description = "Flujo de estudio continuo estilo Duolingo";
+      totalQuestionsCount = t ? (t.questionsList || []).length : 0;
+    }
+    sessionInfo = `
+    <div class="max-w-md w-full mx-auto bg-white border border-slate-200 rounded-2xl p-5 shadow-xs text-center space-y-4">
+      <div>
+        <h4 class="font-display font-bold text-slate-800 text-base">${escapeHtml(title)}</h4>
+        <p class="text-xs text-slate-500 mt-1">${description}</p>
+      </div>
+      <div class="grid grid-cols-2 gap-4 pt-2 border-t border-slate-100">
+        <div class="bg-slate-50 rounded-xl p-3 text-center">
+          <p class="text-xl font-display font-extrabold text-emerald-600">${totalQuestionsCount}</p>
+          <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Preguntas en el banco</p>
+        </div>
+        <div class="bg-slate-50 rounded-xl p-3 text-center">
+          <p class="text-xl font-display font-extrabold text-indigo-600">10</p>
+          <p class="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Por sesión de estudio</p>
+        </div>
+      </div>
+      <div class="bg-emerald-50 rounded-xl p-3 flex items-start gap-2.5 text-left border border-emerald-100">
+        <div class="text-emerald-600 font-extrabold text-base pt-0.5">🐐</div>
+        <div>
+          <p class="text-xs font-bold text-emerald-800">Repetición Espaciada Inteligente</p>
+          <p class="text-[11px] text-emerald-700 leading-relaxed mt-0.5">Si fallas una pregunta, Opo la volverá a plantear en futuras sesiones hasta que la domines.</p>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  const failedCount = (S.stats.failedQuestions || []).filter((f) => !f.question.isDerogated).length;
+
+  return `
+  <div class="space-y-6">
+    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+      <h2 class="text-lg font-display font-bold text-slate-800 flex items-center space-x-2"><span>✨</span><span>Entrena tu Oposición</span></h2>
+
+      ${activeThemes.length === 0 ? `
+      <div class="bg-slate-50 p-6 rounded-xl text-center space-y-3">
+        <div class="text-4xl">📘</div>
+        <p class="text-sm text-slate-600 font-medium">No hay ningún tema disponible aún.</p>
+        ${isAdmin() ? `
+        <p class="text-xs text-slate-500">Como administrador, ve a la pestaña <b>"Mis Temas"</b> para crear tu primer tema pegando un JSON de preguntas.</p>
+        <button data-tab="admin" class="tab-btn bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-lg cursor-pointer">Crear Primer Tema</button>
+        ` : `<p class="text-xs text-slate-500">Tu preparador está organizando los temas de la oposición. Aparecerán aquí en cuanto estén listos.</p>`}
+      </div>` : `
+      <div class="space-y-4">
+        <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+          <div>
+            <label class="block text-xs font-bold text-slate-500 uppercase tracking-wider">Selección de Temas para Estudiar:</label>
+            <p class="text-[11px] text-slate-400 mt-0.5">Selecciona uno, varios, o activa el test aleatorio</p>
+          </div>
+          <button id="toggle-random-btn" class="cursor-pointer flex items-center space-x-2 px-3.5 py-1.5 rounded-xl border font-bold text-xs transition-all ${S.isRandomTest ? "bg-amber-500 border-amber-600 text-white shadow-xs" : "bg-white border-slate-200 text-slate-700 hover:border-slate-300"}">
+            <span>🔀</span><span>${S.isRandomTest ? "⚡ Test Aleatorio Activado" : "⚡ Activar Test Aleatorio"}</span>
+          </button>
+        </div>
+
+        ${!S.isRandomTest ? `
+        <button id="open-theme-selector-btn" class="w-full cursor-pointer flex items-center justify-between p-4 bg-slate-50 border border-slate-200 hover:border-slate-300 hover:bg-slate-100/50 rounded-2xl transition-all text-left">
+          <div class="flex items-center space-x-3 min-w-0 flex-1">
+            <div class="p-2.5 bg-emerald-100 text-emerald-700 rounded-xl shrink-0">📘</div>
+            <div class="min-w-0 flex-1 pr-2">
+              <p class="text-xs font-bold text-slate-800">${S.selectedThemeIds.length === 0 ? "Seleccionar Temas de Estudio" : `${S.selectedThemeIds.length} ${S.selectedThemeIds.length === 1 ? "tema seleccionado" : "temas seleccionados"}`}</p>
+              <p class="text-[10px] text-slate-500 mt-0.5 truncate max-w-xs sm:max-w-md">${S.selectedThemeIds.length === 0 ? "Haz clic para seleccionar qué temas deseas estudiar" : escapeHtml(activeThemes.filter((t) => S.selectedThemeIds.includes(t.id)).map((t) => t.title).join(", "))}</p>
+            </div>
+          </div>
+          <span class="text-xs font-bold text-emerald-700 bg-emerald-50 px-3.5 py-1.5 rounded-xl border border-emerald-200/40 shrink-0">Seleccionar</span>
+        </button>` : `
+        <div class="bg-amber-50/40 border border-amber-200/60 rounded-xl p-3 text-center">
+          <p class="text-xs text-amber-800 font-medium">¡Modo <b>Test Aleatorio</b> activo! Se seleccionarán preguntas de <b>todos los temas</b> (${activeThemes.length}), priorizando los menos estudiados.</p>
+        </div>`}
+      </div>
+
+      <div class="flex flex-col items-center py-8 space-y-6">
+        <button id="start-lesson-btn" class="group relative flex items-center gap-3 pl-2 pr-7 py-2 rounded-full bg-gradient-to-br from-emerald-500 to-teal-600 text-white font-display font-black text-base shadow-lg shadow-emerald-500/30 hover:shadow-xl hover:shadow-emerald-500/40 hover:-translate-y-0.5 active:translate-y-0 active:shadow-md transition-all duration-200 cursor-pointer">
+          <span class="w-11 h-11 rounded-full bg-white/20 flex items-center justify-center shrink-0 group-hover:bg-white/30 transition-colors">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="white"><path d="M8 5v14l11-7z"/></svg>
+          </span>
+          <span class="tracking-wide">Empezar sesión de estudio</span>
+        </button>
+        ${sessionInfo}
+      </div>
+      `}
+    </div>
+
+    ${failedCount > 0 ? `
+    <div class="bg-white p-5 rounded-2xl border border-amber-200 shadow-xs flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div>
+        <h3 class="text-sm font-bold text-slate-800">Tienes ${failedCount} pregunta${failedCount === 1 ? "" : "s"} para repasar</h3>
+        <p class="text-xs text-slate-500">Refuerza los conceptos que se te han resistido</p>
+      </div>
+      <button id="review-failed-btn" class="bg-amber-500 hover:bg-amber-600 text-white font-bold text-xs px-4 py-2.5 rounded-xl shrink-0">🔁 Repasar Fallos</button>
+    </div>` : ""}
+  </div>`;
+}
+
+function renderLessonPanel() {
+  if (S.showSummaryScreen) {
+    const total = S.currentQuestions.length;
+    const pct = total > 0 ? Math.round((S.lessonCorrectCount / total) * 100) : 0;
+    return `
+    <div class="max-w-4xl mx-auto fade-in">
+      <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 py-8 text-center space-y-6">
+        <div class="text-5xl">🎉</div>
+        <div>
+          <h4 class="font-display font-black text-2xl text-slate-800">¡Lección Superada!</h4>
+          <p class="text-xs text-slate-500 mt-1">Excelente trabajo de memorización para tu oposición. ¡Sigue así!</p>
+        </div>
+        <div class="grid grid-cols-3 gap-4 max-w-md mx-auto">
+          <div class="bg-slate-50 p-4 rounded-xl border"><p class="text-2xl font-display font-bold text-slate-800">${S.lessonCorrectCount} / ${total}</p><p class="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">Aciertos</p></div>
+          <div class="bg-slate-50 p-4 rounded-xl border"><p class="text-2xl font-display font-bold text-slate-800">${pct}%</p><p class="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">Tasa Éxito</p></div>
+          <div class="bg-slate-50 p-4 rounded-xl border"><p class="text-2xl font-display font-bold text-emerald-600">+${S.lessonXpGained}</p><p class="text-[10px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">XP Ganada</p></div>
+        </div>
+        <div class="pt-2"><button id="close-lesson-btn" class="bg-slate-800 hover:bg-slate-950 text-white font-bold px-8 py-3 rounded-xl transition-all cursor-pointer">Volver al Dashboard</button></div>
+      </div>
+    </div>`;
+  }
+
+  const q = S.currentQuestions[S.currentQuestionIndex];
+  if (!q) return `<div class="text-center py-16 text-slate-500">Cargando pregunta...</div>`;
+
+  let optionsHtml = "";
+  q.options.forEach((option, index) => {
+    if (!S.isQuestionAnswered) {
+      const isSelected = S.selectedOptionIndex === index;
+      const btnStyle = isSelected ? "border-emerald-500 bg-emerald-50/50 text-emerald-900 ring-2 ring-emerald-300/30" : "border-slate-200 hover:bg-slate-50 bg-white";
+      optionsHtml += `
+      <button data-option-index="${index}" class="answer-option-btn w-full text-left p-4 rounded-xl border-2 font-medium text-xs sm:text-sm flex items-center transition-all select-none duo-btn-3d opt-btn ${btnStyle}">
+        <span class="font-display font-bold mr-3 bg-slate-100 text-slate-500 w-6 h-6 rounded-full flex items-center justify-center shrink-0 uppercase text-xs">${String.fromCharCode(97 + index)}</span>
+        <span class="text-slate-700 font-semibold">${escapeHtml(option)}</span>
+      </button>`;
+    } else {
+      const isCorrect = index === q.correctOptionIndex;
+      const isSelected = S.selectedOptionIndex === index;
+      let cardStyle, badge, statusLabel;
+      if (isCorrect) { cardStyle = "border-emerald-500 bg-emerald-50 text-emerald-900"; badge = "✅"; statusLabel = "Respuesta correcta"; }
+      else if (isSelected) { cardStyle = "border-red-500 bg-red-50 text-red-900"; badge = "❌"; statusLabel = "Respuesta incorrecta"; }
+      else { cardStyle = "border-slate-200/60 bg-white text-slate-700 opacity-80"; badge = null; statusLabel = null; }
+
+      let expText = "";
+      if (isCorrect) expText = q.explanation;
+      else {
+        let before = 0;
+        for (let i = 0; i < index; i++) if (i !== q.correctOptionIndex) before++;
+        expText = (q.wrongOptionsExplanations || [])[before] || "";
+      }
+
+      optionsHtml += `
+      <div class="w-full text-left p-4 rounded-xl border-2 transition-all ${cardStyle}">
+        <div class="flex items-start gap-3">
+          <span class="font-display font-bold bg-slate-100 text-slate-500 w-6 h-6 rounded-full flex items-center justify-center shrink-0 uppercase text-xs sm:text-sm">${String.fromCharCode(97 + index)}</span>
+          <p class="font-semibold text-xs sm:text-sm text-slate-800 leading-relaxed flex-1">${escapeHtml(option)}</p>
+        </div>
+        ${expText ? `
+        <div class="mt-3 pt-2.5 border-t ${isCorrect ? "border-emerald-200/60" : isSelected ? "border-red-200/60" : "border-slate-100"} space-y-1">
+          ${statusLabel ? `<div class="flex items-center gap-1.5 font-bold text-[11px] uppercase tracking-wider ${isCorrect ? "text-emerald-700" : "text-red-700"}"><span>${badge}</span><span>${statusLabel}</span></div>` : ""}
+          <p class="text-xs leading-relaxed font-medium ${isCorrect ? "text-emerald-800" : isSelected ? "text-red-800" : "text-slate-500"} ${statusLabel ? "pl-5" : ""}">${escapeHtml(expText)}</p>
+        </div>` : ""}
+      </div>`;
+    }
+  });
+
+  return `
+  <div class="max-w-3xl mx-auto fade-in">
+    <div class="bg-white rounded-3xl border border-slate-200 shadow-sm p-5 sm:p-6 space-y-6">
+      <div class="flex justify-between items-center pb-4 border-b border-slate-100">
+        <div class="flex items-center space-x-2">
+          <button id="close-lesson-btn" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-lg" title="Volver">←</button>
+          <div>
+            <h3 class="font-display font-bold text-slate-800 text-sm sm:text-base truncate max-w-[180px] sm:max-w-md">${escapeHtml(q.themeTitle || "Temario General")}</h3>
+            <p class="text-[9px] text-slate-500 uppercase tracking-wider font-bold">Tema de la Pregunta</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-1 text-emerald-600 font-bold text-sm">⭐ +${S.lessonXpGained} XP</div>
+      </div>
+
+      <div>
+        <div class="flex justify-between items-center text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
+          <span>Progreso de Lección</span><span>Pregunta ${S.currentQuestionIndex + 1} de ${S.currentQuestions.length}</span>
+        </div>
+        <div class="bg-slate-100 rounded-full h-2.5 overflow-hidden">
+          <div class="bg-emerald-500 h-full rounded-full transition-all duration-300" style="width:${((S.currentQuestionIndex + 1) / S.currentQuestions.length) * 100}%"></div>
+        </div>
+      </div>
+
+      <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200">
+        <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1.5 mb-1.5">
+          <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Pregunta de Test</span>
+          ${q.themeTitle ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/50 px-2 py-0.5 rounded-md self-start truncate max-w-full sm:max-w-[70%]" title="${escapeHtml(q.themeTitle)}">📚 ${escapeHtml(q.themeTitle)}</span>` : ""}
+        </div>
+        <p class="text-sm sm:text-base font-bold text-slate-800 mt-2 leading-relaxed">${escapeHtml(q.questionText)}</p>
+      </div>
+
+      <div class="grid grid-cols-1 gap-3">${optionsHtml}</div>
+
+      ${S.isQuestionAnswered ? `
+      <div class="flex justify-end pt-2">
+        <button id="next-question-btn" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold px-8 py-3 rounded-xl shadow-md transition-all flex items-center space-x-2 cursor-pointer">
+          <span>${S.currentQuestionIndex + 1 === S.currentQuestions.length ? "Finalizar" : "Siguiente"}</span><span>→</span>
+        </button>
+      </div>` : ""}
+    </div>
+  </div>`;
+}
+
+function renderStatsTab() {
+  const activeThemes = getActiveThemes();
+  const totalCorrect = S.stats.history.reduce((s, h) => s + h.correctAnswers, 0);
+  const totalQuestions = S.stats.history.reduce((s, h) => s + h.totalQuestions, 0);
+  const accuracy = totalQuestions > 0 ? Math.round((totalCorrect / totalQuestions) * 100) : 0;
+  const failedList = S.stats.failedQuestions || [];
+
+  const themeBreakdown = activeThemes.map((t) => {
+    const hist = S.stats.history.filter((h) => h.themeId === t.id || h.themeTitle === t.title);
+    const xp = hist.reduce((a, h) => a + h.xpGained, 0);
+    const correct = hist.reduce((a, h) => a + h.correctAnswers, 0);
+    const total = hist.reduce((a, h) => a + h.totalQuestions, 0);
+    return { title: t.title, xp, correct, total, acc: total > 0 ? Math.round((correct / total) * 100) : 0 };
+  }).filter((t) => t.total > 0);
+
+  return `
+  <div class="space-y-6 fade-in">
+    <div class="flex bg-white border border-slate-200 p-1.5 rounded-2xl gap-1 shadow-xs">
+      <button data-stats-mode="global" class="stats-mode-btn flex-1 py-2 px-4 text-xs font-bold rounded-xl transition-all ${S.statsViewMode === "global" ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}">📊 Global</button>
+      <button data-stats-mode="themes" class="stats-mode-btn flex-1 py-2 px-4 text-xs font-bold rounded-xl transition-all ${S.statsViewMode === "themes" ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}">📚 Por Tema</button>
+    </div>
+
+    <div class="grid grid-cols-3 gap-3">
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 text-center"><p class="text-xl font-display font-black text-emerald-600">${S.stats.xp}</p><p class="text-[10px] font-bold text-slate-400 uppercase">XP Total</p></div>
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 text-center"><p class="text-xl font-display font-black text-amber-500">${S.stats.streak}</p><p class="text-[10px] font-bold text-slate-400 uppercase">Racha (días)</p></div>
+      <div class="bg-white p-4 rounded-2xl border border-slate-200 text-center"><p class="text-xl font-display font-black text-indigo-600">${accuracy}%</p><p class="text-[10px] font-bold text-slate-400 uppercase">Precisión</p></div>
+    </div>
+
+    ${S.statsViewMode === "global" ? `
+    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <h3 class="text-sm font-bold text-slate-800 mb-3">XP ganada — últimos 7 días</h3>
+      <canvas id="weekly-chart" height="180"></canvas>
+    </div>` : `
+    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <h3 class="text-sm font-bold text-slate-800 mb-3">Rendimiento por tema</h3>
+      ${themeBreakdown.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">Todavía no hay datos suficientes. ¡Completa alguna lección!</p>` : `
+      <div class="space-y-3">
+        ${themeBreakdown.map((t) => `
+        <div class="border border-slate-100 rounded-xl p-3">
+          <div class="flex justify-between items-center mb-1.5">
+            <p class="text-xs font-bold text-slate-700 truncate pr-2">${escapeHtml(t.title)}</p>
+            <span class="text-xs font-bold text-emerald-600 shrink-0">${t.acc}%</span>
+          </div>
+          <div class="bg-slate-100 rounded-full h-2 overflow-hidden"><div class="bg-emerald-500 h-full rounded-full" style="width:${t.acc}%"></div></div>
+          <p class="text-[10px] text-slate-400 mt-1">${t.correct}/${t.total} correctas · ${t.xp} XP</p>
+        </div>`).join("")}
+      </div>`}
+    </div>`}
+
+    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <h3 class="text-sm font-bold text-slate-800 mb-3">Preguntas falladas (${failedList.length})</h3>
+      ${failedList.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">¡Sin preguntas pendientes de repaso! 🎉</p>` : `
+      <div class="space-y-2 max-h-96 overflow-y-auto">
+        ${failedList.map((f, i) => `
+        <div class="border border-slate-100 rounded-xl p-3 flex justify-between items-start gap-2">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-slate-700 line-clamp-2">${escapeHtml(f.question.questionText)}</p>
+            <p class="text-[10px] text-slate-400 mt-1">${escapeHtml(f.themeTitle)} · Fallada ${f.attemptsCount}x ${f.question.isDerogated ? " · <span class='text-amber-600 font-bold'>DEROGADA</span>" : ""}</p>
+          </div>
+          <button data-remove-failed="${i}" class="remove-failed-btn text-[10px] font-bold text-slate-400 hover:text-red-600 shrink-0">✕</button>
+        </div>`).join("")}
+      </div>`}
+    </div>
+  </div>`;
+}
+
+function renderDerogatedTab() {
+  const activeThemes = getActiveThemes();
+  const q = S.derogatedSearchQuery.toLowerCase();
+  const items = [];
+  activeThemes.forEach((t) => {
+    (t.questionsList || []).forEach((qu) => {
+      if (qu.isDerogated || qu.isModifiedByPreparador) {
+        if (!q || qu.questionText.toLowerCase().includes(q) || t.title.toLowerCase().includes(q)) {
+          items.push({ theme: t, question: qu });
+        }
+      }
+    });
+  });
+
+  return `
+  <div class="space-y-4 fade-in">
+    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <h3 class="text-sm font-bold text-slate-800 mb-3">⚠️ Preguntas Derogadas o Modificadas</h3>
+      <input type="text" id="derogated-search-input" value="${escapeHtml(S.derogatedSearchQuery)}" placeholder="Buscar por texto de pregunta o tema..." class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500" />
+    </div>
+    ${items.length === 0 ? `
+    <div class="bg-white p-8 rounded-2xl border border-slate-200 text-center">
+      <p class="text-sm text-slate-500">No hay preguntas derogadas o modificadas ${S.derogatedSearchQuery ? "que coincidan con tu búsqueda" : "en este proceso selectivo"}.</p>
+    </div>` : items.map(({ theme, question }) => `
+    <div class="bg-white p-4 rounded-2xl border ${question.isDerogated ? "border-red-200" : "border-amber-200"} shadow-xs">
+      <div class="flex items-center gap-2 mb-2">
+        ${question.isDerogated ? `<span class="text-[10px] font-bold text-red-700 bg-red-50 border border-red-200 px-2 py-0.5 rounded-full">🚫 DEROGADA</span>` : ""}
+        ${question.isModifiedByPreparador ? `<span class="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">✏️ MODIFICADA</span>` : ""}
+        <span class="text-[10px] text-slate-400 font-bold uppercase truncate">${escapeHtml(theme.title)}</span>
+      </div>
+      <p class="text-xs font-semibold text-slate-700">${escapeHtml(question.questionText)}</p>
+    </div>`).join("")}
+  </div>`;
+}
+
+function renderAdminTab() {
+  return `
+  <div class="space-y-6 fade-in">
+    <div class="flex bg-white border border-slate-200 p-1.5 rounded-2xl gap-1 shadow-xs">
+      <button data-admin-sub="themes" class="admin-sub-btn flex-1 py-2.5 px-4 text-xs font-bold rounded-xl transition-all ${S.adminSubTab === "themes" ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}">📚 Gestión de Temas</button>
+      <button data-admin-sub="students" class="admin-sub-btn flex-1 py-2.5 px-4 text-xs font-bold rounded-xl transition-all ${S.adminSubTab === "students" ? "bg-emerald-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-50"}">👥 Gestión de Alumnos</button>
+    </div>
+
+    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div>
+          <h3 class="text-sm font-bold text-slate-800 flex items-center gap-1.5"><span>🏛️</span><span>Proceso Selectivo (Oposición)</span></h3>
+          <p class="text-[11px] text-slate-500">Los temas y materiales se guardan y muestran de forma independiente por oposición.</p>
+        </div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <select id="opposition-select" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs text-slate-800 font-bold focus:outline-none focus:border-emerald-500 cursor-pointer">
+            ${S.oppositions.map((o) => `<option value="${escapeHtml(o.id)}" ${o.id === S.activeOppositionId ? "selected" : ""}>${escapeHtml(o.name)} (${escapeHtml(o.id)})</option>`).join("")}
+          </select>
+          <button id="rename-opp-btn" class="p-2 bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 text-slate-600" title="Cambiar nombre">✏️</button>
+          <button id="delete-opp-btn" class="p-2 bg-slate-50 border border-slate-200 rounded-xl hover:bg-rose-50 text-rose-600" title="Eliminar">🗑️</button>
+          <button id="new-opp-btn" class="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-bold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1">➕ Nueva</button>
+        </div>
+      </div>
+
+      ${S.isRenamingOpposition ? `
+      <form id="rename-opp-form" class="bg-slate-50/50 p-4 rounded-xl border border-slate-200 space-y-3">
+        <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Nuevo nombre para (${escapeHtml(S.activeOppositionId)})</label>
+        <input type="text" id="rename-opp-input" required class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs" value="${escapeHtml(S.oppositions.find((o) => o.id === S.activeOppositionId)?.name || "")}" />
+        <div class="flex justify-end gap-2 text-xs">
+          <button type="button" id="cancel-rename-opp" class="px-3.5 py-1.5 border border-slate-200 rounded-xl text-slate-600 font-bold">Cancelar</button>
+          <button type="submit" class="px-3.5 py-1.5 bg-emerald-600 text-white rounded-xl font-bold">Guardar 💾</button>
+        </div>
+      </form>` : ""}
+
+      ${S.isCreatingOpposition ? `
+      <form id="create-opp-form" class="bg-slate-50/50 p-4 rounded-xl border border-slate-200 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div><label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">ID único (sin espacios/tildes)</label><input type="text" id="new-opp-id" required placeholder="ej. aux-admin" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs" /></div>
+          <div><label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Nombre visible</label><input type="text" id="new-opp-name" required placeholder="ej. Auxiliar Administrativo" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs" /></div>
+        </div>
+        <div class="flex justify-end gap-2 text-xs">
+          <button type="button" id="cancel-new-opp" class="px-3.5 py-1.5 border border-slate-200 rounded-xl text-slate-600 font-bold">Cancelar</button>
+          <button type="submit" class="px-3.5 py-1.5 bg-emerald-600 text-white rounded-xl font-bold">Crear</button>
+        </div>
+      </form>` : ""}
+    </div>
+
+    ${S.adminSubTab === "themes" ? renderAdminThemes() : renderAdminStudents()}
+  </div>`;
+}
+
+function renderAdminThemes() {
+  const activeThemes = getActiveThemes();
+  return `
+  <div class="space-y-4">
+    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <div class="flex justify-between items-center mb-3">
+        <h3 class="text-sm font-bold text-slate-800">Temas (${activeThemes.length})</h3>
+        <button id="open-create-json-btn" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-3.5 py-2 rounded-xl">➕ Crear tema por JSON</button>
+      </div>
+
+      ${S.isCreatingByJson ? `
+      <form id="create-theme-json-form" class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3 mb-4">
+        <div><label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Título del tema</label>
+          <input type="text" id="new-theme-title" required placeholder="ej. Tema 3: Ley de Contratos" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs" /></div>
+        <div><label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">JSON de preguntas</label>
+          <textarea id="new-theme-json" rows="8" required placeholder='[{"questionText": "...", "options": ["a","b","c","d"], "correctOptionIndex": 0, "explanation": "..."}]' class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono"></textarea></div>
+        ${S.jsonParseError ? `<p class="text-xs text-red-600 font-semibold">${escapeHtml(S.jsonParseError)}</p>` : ""}
+        <div class="flex justify-end gap-2 text-xs">
+          <button type="button" id="cancel-create-json" class="px-3.5 py-1.5 border border-slate-200 rounded-xl text-slate-600 font-bold">Cancelar</button>
+          <button type="submit" ${S.isSavingByJson ? "disabled" : ""} class="px-3.5 py-1.5 bg-emerald-600 text-white rounded-xl font-bold disabled:opacity-50">${S.isSavingByJson ? "Guardando..." : "Crear Tema"}</button>
+        </div>
+      </form>` : ""}
+
+      ${activeThemes.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">Todavía no hay temas para esta oposición.</p>` : `
+      <div class="space-y-2">
+        ${activeThemes.map((t) => `
+        <div class="border border-slate-100 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="min-w-0">
+            <p class="text-xs font-bold text-slate-700 truncate">${escapeHtml(t.title)}</p>
+            <p class="text-[10px] text-slate-400">${(t.questionsList || []).length} preguntas</p>
+          </div>
+          <div class="flex gap-1.5 shrink-0 flex-wrap">
+            <button data-view-questions="${escapeHtml(t.id)}" class="view-questions-btn text-[10px] font-bold bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 px-2.5 py-1.5 rounded-lg">Ver preguntas</button>
+            <button data-add-json="${escapeHtml(t.id)}" class="add-json-btn text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 px-2.5 py-1.5 rounded-lg">➕ Añadir JSON</button>
+            <button data-delete-theme="${escapeHtml(t.id)}" class="delete-theme-btn text-[10px] font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-2.5 py-1.5 rounded-lg">🗑️</button>
+          </div>
+        </div>
+        ${S.isAddingQuestionsByJson && S.mergeJsonThemeId === t.id ? `
+        <form data-merge-theme="${escapeHtml(t.id)}" class="merge-json-form bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+          <label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Pegar preguntas JSON adicionales para "${escapeHtml(t.title)}"</label>
+          <textarea class="merge-json-textarea w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-mono" rows="6" placeholder="[{...}]"></textarea>
+          ${S.mergeJsonError ? `<p class="text-xs text-red-600 font-semibold">${escapeHtml(S.mergeJsonError)}</p>` : ""}
+          <div class="flex justify-end gap-2 text-xs">
+            <button type="button" class="cancel-merge-json px-3.5 py-1.5 border border-slate-200 rounded-xl text-slate-600 font-bold">Cancelar</button>
+            <button type="submit" ${S.isMergingJson ? "disabled" : ""} class="px-3.5 py-1.5 bg-emerald-600 text-white rounded-xl font-bold disabled:opacity-50">${S.isMergingJson ? "Añadiendo..." : "Añadir preguntas"}</button>
+          </div>
+        </form>` : ""}
+        `).join("")}
+      </div>`}
+    </div>
+  </div>`;
+}
+
+function renderAdminStudents() {
+  return `
+  <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4">
+    <h3 class="text-sm font-bold text-slate-800">Alumnos autorizados</h3>
+    <form id="add-student-form" class="flex flex-col sm:flex-row gap-2">
+      <input type="email" id="student-email-input" required placeholder="correo@alumno.com" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+      <select id="student-opp-input" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold">
+        ${S.oppositions.map((o) => `<option value="${escapeHtml(o.id)}" ${o.id === S.activeOppositionId ? "selected" : ""}>${escapeHtml(o.name)}</option>`).join("")}
+      </select>
+      <button type="submit" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-4 py-2 rounded-xl shrink-0">➕ Autorizar</button>
+    </form>
+
+    ${S.isLoadingStudents ? `<p class="text-xs text-slate-400 text-center py-4">Cargando...</p>` : S.authorizedStudentsList.length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">Todavía no hay alumnos autorizados.</p>` : `
+    <div class="space-y-2">
+      ${S.authorizedStudentsList.map((s) => `
+      <div class="border border-slate-100 rounded-xl p-3 flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <p class="text-xs font-bold text-slate-700 truncate">${escapeHtml(s.email)}</p>
+          <p class="text-[10px] text-slate-400">${escapeHtml(S.oppositions.find((o) => o.id === s.oppositionId)?.name || s.oppositionId)}</p>
+        </div>
+        <button data-remove-student="${escapeHtml(s.email)}" class="remove-student-btn text-[10px] font-bold text-red-500 hover:text-red-700 shrink-0">Eliminar</button>
+      </div>`).join("")}
+    </div>`}
+  </div>`;
+}
+
+function renderThemeSelectorModal() {
+  const activeThemes = getActiveThemes();
+  const q = S.themeSearchQuery.toLowerCase();
+  const filtered = activeThemes.filter((t) => t.title.toLowerCase().includes(q));
+  return `
+  <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs" id="theme-selector-backdrop">
+    <div class="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden flex flex-col max-h-[85vh] pop-in" onclick="event.stopPropagation()">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div><h3 class="font-display font-bold text-slate-800 text-sm">Seleccionar Temas de Oposición</h3><p class="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">Crea tu sesión de estudio personalizada</p></div>
+        <button id="close-theme-selector-btn" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-lg text-xs font-bold">✕</button>
+      </div>
+      <div class="p-4 border-b border-slate-100 space-y-3">
+        <input type="text" id="theme-search-input" value="${escapeHtml(S.themeSearchQuery)}" placeholder="Filtrar temas por nombre..." class="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+        <div class="flex justify-between text-[11px] font-bold">
+          <button id="select-all-themes-btn" class="text-emerald-600 hover:underline">✓ Seleccionar todos</button>
+          <button id="deselect-all-themes-btn" class="text-slate-500 hover:underline">Deseleccionar todos</button>
+        </div>
+      </div>
+      <div class="flex-1 overflow-y-auto p-4 space-y-2">
+        ${filtered.length === 0 ? `<p class="text-xs text-slate-400 text-center py-6">No hay temas que coincidan.</p>` : filtered.map((t) => `
+        <label class="flex items-center gap-3 p-3 rounded-xl border border-slate-100 hover:bg-slate-50 cursor-pointer">
+          <input type="checkbox" class="theme-checkbox w-4 h-4 accent-emerald-600" data-theme-id="${escapeHtml(t.id)}" ${S.selectedThemeIds.includes(t.id) ? "checked" : ""} />
+          <div class="min-w-0 flex-1"><p class="text-xs font-bold text-slate-700 truncate">${escapeHtml(t.title)}</p><p class="text-[10px] text-slate-400">${(t.questionsList || []).length} preguntas</p></div>
+        </label>`).join("")}
+      </div>
+      <div class="p-4 border-t border-slate-100 flex justify-end">
+        <button id="confirm-theme-selection-btn" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs px-5 py-2.5 rounded-xl">Confirmar Selección</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderQuestionsViewerModal() {
+  const theme = S.themes.find((t) => t.id === S.viewingQuestionsThemeId);
+  if (!theme) return "";
+  const list = theme.questionsList || [];
+  return `
+  <div class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/65 backdrop-blur-xs" id="questions-viewer-backdrop">
+    <div class="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[85vh] pop-in" onclick="event.stopPropagation()">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <div><h3 class="font-display font-bold text-slate-800 text-sm truncate max-w-md">${escapeHtml(theme.title)}</h3><p class="text-[10px] text-slate-500 font-semibold uppercase tracking-wider">${list.length} preguntas</p></div>
+        <button id="close-questions-viewer-btn" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-lg text-xs font-bold">✕</button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-4 space-y-2">
+        ${list.length === 0 ? `<p class="text-xs text-slate-400 text-center py-6">Este tema no tiene preguntas todavía.</p>` : list.map((q, idx) => `
+        <div class="border border-slate-100 rounded-xl p-3">
+          <div class="flex justify-between items-start gap-2">
+            <p class="text-xs font-semibold text-slate-700 flex-1">${idx + 1}. ${escapeHtml(q.questionText)} ${q.isDerogated ? `<span class="text-[10px] font-bold text-red-600">[DEROGADA]</span>` : ""}</p>
+            <div class="flex gap-1 shrink-0">
+              <button data-edit-q-theme="${escapeHtml(theme.id)}" data-edit-q-index="${idx}" class="edit-question-btn text-[10px] font-bold bg-slate-50 hover:bg-slate-100 border border-slate-200 px-2 py-1 rounded-lg">✏️</button>
+              <button data-derogate-q-theme="${escapeHtml(theme.id)}" data-derogate-q-id="${escapeHtml(q.id)}" class="toggle-derogate-btn text-[10px] font-bold ${q.isDerogated ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-amber-50 text-amber-700 border-amber-200"} border px-2 py-1 rounded-lg">${q.isDerogated ? "Reactivar" : "Derogar"}</button>
+              <button data-delete-q-theme="${escapeHtml(theme.id)}" data-delete-q-id="${escapeHtml(q.id)}" class="delete-question-btn text-[10px] font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-2 py-1 rounded-lg">🗑️</button>
+            </div>
+          </div>
+        </div>`).join("")}
+      </div>
+    </div>
+  </div>`;
+}
+
+function renderEditQuestionModal() {
+  const { themeId, qIndex } = S.editingQuestion;
+  const theme = S.themes.find((t) => t.id === themeId);
+  if (!theme) return "";
+  const q = (theme.questionsList || [])[qIndex];
+  if (!q) return "";
+  return `
+  <div class="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs" id="edit-question-backdrop">
+    <form id="edit-question-form" class="bg-white rounded-3xl border border-slate-200 shadow-2xl w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh] pop-in" onclick="event.stopPropagation()">
+      <div class="p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50">
+        <h3 class="font-display font-bold text-slate-800 text-sm">Editar pregunta</h3>
+        <button type="button" id="close-edit-question-btn" class="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-lg text-xs font-bold">✕</button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-5 space-y-3">
+        <div><label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Pregunta</label><textarea id="eq-questionText" rows="2" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">${escapeHtml(q.questionText)}</textarea></div>
+        <div><label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Opciones (una por línea)</label><textarea id="eq-options" rows="4" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">${escapeHtml(q.options.join("\n"))}</textarea></div>
+        <div><label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Índice de opción correcta (0 = primera)</label><input type="number" id="eq-correctIndex" min="0" value="${q.correctOptionIndex}" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs" /></div>
+        <div><label class="block text-[10px] font-bold text-slate-500 uppercase tracking-wider">Explicación</label><textarea id="eq-explanation" rows="2" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs">${escapeHtml(q.explanation)}</textarea></div>
+        <label class="flex items-center gap-2 text-xs font-semibold text-slate-600"><input type="checkbox" id="eq-derogated" ${q.isDerogated ? "checked" : ""} class="accent-red-600" /> Marcar como derogada</label>
+      </div>
+      <div class="p-4 border-t border-slate-100 flex justify-end gap-2">
+        <button type="button" id="cancel-edit-question-btn" class="px-3.5 py-1.5 border border-slate-200 rounded-xl text-slate-600 font-bold text-xs">Cancelar</button>
+        <button type="submit" class="px-3.5 py-1.5 bg-emerald-600 text-white rounded-xl font-bold text-xs">Guardar cambios</button>
+      </div>
+    </form>
+  </div>`;
+}
+
+// ============================================================================
+// EVENTOS
+// ============================================================================
+
+function attachAuthFormListeners() {
+  document.querySelectorAll("[data-auth-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      S.authMode = btn.dataset.authMode;
+      S.authError = null;
+      render();
+    });
+  });
+
+  document.getElementById("auth-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("auth-email").value.trim();
+    const password = document.getElementById("auth-password").value;
+    S.isSubmittingAuth = true;
+    S.authError = null;
+    render();
+    try {
+      if (S.authMode === "login") {
+        await signInWithEmailAndPassword(auth, email, password);
+      } else {
+        const authorized = false; // se comprueba tras crear la cuenta (ver onAuthStateChanged / whitelist check)
+        const cred = await createUserWithEmailAndPassword(auth, email, password);
+        const ok = await checkIfEmailAuthorized(email);
+        if (!ok) {
+          await signOut(auth);
+          S.authError = "Tu correo todavía no ha sido autorizado por tu preparador. Pídele que te añada desde el panel de Alumnos.";
+          S.isSubmittingAuth = false;
+          render();
+          return;
+        }
+      }
+    } catch (err) {
+      S.authError = translateFirebaseError(err);
+      S.isSubmittingAuth = false;
+      render();
+    }
+  });
+
+  document.getElementById("demo-login-btn").addEventListener("click", () => {
+    S.isDemo = true;
+    S.user = { uid: "demo-uid", email: "invitado@demo.local" };
+    loadLocalOnly();
+    render();
+  });
+}
+
+function translateFirebaseError(err) {
+  const code = err?.code || "";
+  const map = {
+    "auth/invalid-email": "Correo electrónico no válido.",
+    "auth/user-not-found": "No existe ninguna cuenta con ese correo.",
+    "auth/wrong-password": "Contraseña incorrecta.",
+    "auth/invalid-credential": "Correo o contraseña incorrectos.",
+    "auth/email-already-in-use": "Ya existe una cuenta con ese correo. Prueba a iniciar sesión.",
+    "auth/weak-password": "La contraseña debe tener al menos 6 caracteres.",
+    "auth/too-many-requests": "Demasiados intentos. Inténtalo de nuevo en unos minutos.",
+  };
+  return map[code] || err?.message || "Ha ocurrido un error inesperado.";
+}
+
+function attachDynamicListeners() {
+  const on = (sel, evt, fn) => document.querySelectorAll(sel).forEach((el) => el.addEventListener(evt, fn));
+
+  document.getElementById("logout-btn")?.addEventListener("click", async () => {
+    if (S.isDemo) {
+      S.isDemo = false;
+      S.user = null;
+    } else {
+      await signOut(auth);
+    }
+    render();
+  });
+
+  on(".tab-btn", "click", (e) => { S.activeTab = e.currentTarget.dataset.tab; render(); });
+  on(".admin-sub-btn", "click", (e) => { S.adminSubTab = e.currentTarget.dataset.adminSub; render(); });
+  on(".stats-mode-btn", "click", (e) => { S.statsViewMode = e.currentTarget.dataset.statsMode; render(); });
+
+  document.getElementById("edit-mascot-btn")?.addEventListener("click", () => document.getElementById("mascot-file-input")?.click());
+  document.getElementById("mascot-file-input")?.addEventListener("change", async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageToDataUrl(file, 320);
+      await saveUserStats({ ...S.stats, mascotImage: dataUrl });
+      toast("¡Nueva imagen de mascota guardada!", "success");
+      render();
+    } catch (err) {
+      toast("No se pudo procesar la imagen: " + (err?.message || err), "error");
+    }
+  });
+  document.getElementById("reset-mascot-btn")?.addEventListener("click", async () => {
+    await saveUserStats({ ...S.stats, mascotImage: null });
+    render();
+  });
+  document.getElementById("review-failed-btn")?.addEventListener("click", () => startLesson(true));
+  document.getElementById("start-lesson-btn")?.addEventListener("click", () => startLesson(false));
+  document.getElementById("close-lesson-btn")?.addEventListener("click", closeLesson);
+  document.getElementById("next-question-btn")?.addEventListener("click", nextQuestion);
+  on(".answer-option-btn", "click", (e) => checkAnswer(Number(e.currentTarget.dataset.optionIndex)));
+
+  document.getElementById("toggle-random-btn")?.addEventListener("click", () => {
+    const next = !S.isRandomTest;
+    const activeThemes = getActiveThemes();
+    updateThemeSelection(next ? activeThemes.map((t) => t.id) : (activeThemes[0] ? [activeThemes[0].id] : []), next);
+    render();
+  });
+
+  document.getElementById("open-theme-selector-btn")?.addEventListener("click", () => { S.isThemeSelectorOpen = true; S.themeSearchQuery = ""; render(); });
+  document.getElementById("close-theme-selector-btn")?.addEventListener("click", () => { S.isThemeSelectorOpen = false; render(); });
+  document.getElementById("theme-selector-backdrop")?.addEventListener("click", (e) => { if (e.target.id === "theme-selector-backdrop") { S.isThemeSelectorOpen = false; render(); } });
+  document.getElementById("theme-search-input")?.addEventListener("input", (e) => { S.themeSearchQuery = e.target.value; render(); document.getElementById("theme-search-input")?.focus(); });
+
+  on(".theme-checkbox", "change", (e) => {
+    const id = e.currentTarget.dataset.themeId;
+    const checked = e.currentTarget.checked;
+    let ids = [...S.selectedThemeIds];
+    if (checked && !ids.includes(id)) ids.push(id);
+    if (!checked) ids = ids.filter((x) => x !== id);
+    S.selectedThemeIds = ids;
+  });
+  document.getElementById("select-all-themes-btn")?.addEventListener("click", () => { S.selectedThemeIds = getActiveThemes().map((t) => t.id); render(); });
+  document.getElementById("deselect-all-themes-btn")?.addEventListener("click", () => { S.selectedThemeIds = []; render(); });
+  document.getElementById("confirm-theme-selection-btn")?.addEventListener("click", () => {
+    updateThemeSelection(S.selectedThemeIds, false);
+    S.isThemeSelectorOpen = false;
+    render();
+  });
+
+  document.getElementById("derogated-search-input")?.addEventListener("input", (e) => { S.derogatedSearchQuery = e.target.value; render(); document.getElementById("derogated-search-input")?.focus(); });
+  on(".remove-failed-btn", "click", (e) => removeFailedQuestion(Number(e.currentTarget.dataset.removeFailed)));
+
+  // --- Admin: oposiciones ---
+  document.getElementById("opposition-select")?.addEventListener("change", async (e) => {
+    S.activeOppositionId = e.target.value;
+    localStorage.setItem("opolex_active_opposition_id", S.activeOppositionId);
+    render();
+  });
+  document.getElementById("new-opp-btn")?.addEventListener("click", () => { S.isCreatingOpposition = true; render(); });
+  document.getElementById("cancel-new-opp")?.addEventListener("click", () => { S.isCreatingOpposition = false; render(); });
+  document.getElementById("rename-opp-btn")?.addEventListener("click", () => { S.isRenamingOpposition = true; render(); });
+  document.getElementById("cancel-rename-opp")?.addEventListener("click", () => { S.isRenamingOpposition = false; render(); });
+  document.getElementById("delete-opp-btn")?.addEventListener("click", async () => {
+    if (S.oppositions.length <= 1) { toast("No puedes eliminar la única oposición existente.", "warn"); return; }
+    if (!confirmDialog("¿Eliminar esta oposición? Los temas asociados no se borrarán pero quedarán huérfanos.")) return;
+    await deleteOppositionFromFirestore(S.activeOppositionId);
+    S.oppositions = S.oppositions.filter((o) => o.id !== S.activeOppositionId);
+    S.activeOppositionId = S.oppositions[0]?.id || DEFAULT_OPPOSITION_ID;
+    localStorage.setItem("opolex_active_opposition_id", S.activeOppositionId);
+    render();
+  });
+  document.getElementById("create-opp-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("new-opp-id").value.trim().toLowerCase().replace(/\s+/g, "-");
+    const name = document.getElementById("new-opp-name").value.trim();
+    if (!id || !name) return;
+    if (S.oppositions.some((o) => o.id === id)) { toast("Ya existe una oposición con ese ID.", "error"); return; }
+    const opp = { id, name, createdAt: Date.now() };
+    await saveOppositionToFirestore(opp);
+    S.oppositions.push(opp);
+    S.oppositions.sort((a, b) => a.name.localeCompare(b.name));
+    S.activeOppositionId = id;
+    localStorage.setItem("opolex_active_opposition_id", id);
+    S.isCreatingOpposition = false;
+    toast(`Oposición "${name}" creada.`, "success");
+    render();
+  });
+  document.getElementById("rename-opp-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const newName = document.getElementById("rename-opp-input").value.trim();
+    if (!newName) return;
+    const opp = S.oppositions.find((o) => o.id === S.activeOppositionId);
+    opp.name = newName;
+    await saveOppositionToFirestore(opp);
+    S.isRenamingOpposition = false;
+    toast("Nombre actualizado.", "success");
+    render();
+  });
+
+  // --- Admin: temas ---
+  document.getElementById("open-create-json-btn")?.addEventListener("click", () => { S.isCreatingByJson = true; S.jsonParseError = null; render(); });
+  document.getElementById("cancel-create-json")?.addEventListener("click", () => { S.isCreatingByJson = false; render(); });
+  document.getElementById("create-theme-json-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const title = document.getElementById("new-theme-title").value.trim();
+    const content = document.getElementById("new-theme-json").value.trim();
+    S.isSavingByJson = true;
+    S.jsonParseError = null;
+    render();
+    try {
+      const validated = parseAndValidateQuestions(content);
+      const newTheme = {
+        id: `theme-json-${Date.now()}`,
+        title,
+        syllabus: null, questions: null, legislation: [], others: [],
+        questionsList: validated,
+        oppositionId: S.activeOppositionId,
+        updatedAt: Date.now(),
+      };
+      await saveThemesList([...S.themes, newTheme]);
+      S.isCreatingByJson = false;
+      S.isSavingByJson = false;
+      toast(`¡Tema "${title}" creado con ${validated.length} preguntas!`, "success");
+      render();
+    } catch (err) {
+      S.jsonParseError = err.message;
+      S.isSavingByJson = false;
+      render();
+    }
+  });
+
+  on(".view-questions-btn", "click", (e) => { S.viewingQuestionsThemeId = e.currentTarget.dataset.viewQuestions; render(); });
+  document.getElementById("close-questions-viewer-btn")?.addEventListener("click", () => { S.viewingQuestionsThemeId = null; render(); });
+  document.getElementById("questions-viewer-backdrop")?.addEventListener("click", (e) => { if (e.target.id === "questions-viewer-backdrop") { S.viewingQuestionsThemeId = null; render(); } });
+
+  on(".add-json-btn", "click", (e) => { S.isAddingQuestionsByJson = true; S.mergeJsonThemeId = e.currentTarget.dataset.addJson; S.mergeJsonError = null; render(); });
+  on(".cancel-merge-json", "click", () => { S.isAddingQuestionsByJson = false; S.mergeJsonThemeId = null; render(); });
+  on(".merge-json-form", "submit", async (e) => {
+    e.preventDefault();
+    const themeId = e.currentTarget.dataset.mergeTheme;
+    const content = e.currentTarget.querySelector(".merge-json-textarea").value.trim();
+    S.isMergingJson = true;
+    render();
+    try {
+      const validated = parseAndValidateQuestions(content);
+      const target = S.themes.find((t) => t.id === themeId);
+      const existingTexts = new Set((target.questionsList || []).map((q) => q.questionText.trim()));
+      const newQs = validated.filter((q) => !existingTexts.has(q.questionText.trim()));
+      const dupCount = validated.length - newQs.length;
+      const updatedThemes = S.themes.map((t) => t.id === themeId ? { ...t, questionsList: [...(t.questionsList || []), ...newQs], updatedAt: Date.now() } : t);
+      await saveThemesList(updatedThemes);
+      S.isAddingQuestionsByJson = false;
+      S.mergeJsonThemeId = null;
+      S.isMergingJson = false;
+      toast(`${newQs.length} preguntas añadidas${dupCount > 0 ? ` (${dupCount} duplicadas omitidas)` : ""}.`, "success");
+      render();
+    } catch (err) {
+      S.mergeJsonError = err.message;
+      S.isMergingJson = false;
+      render();
+    }
+  });
+
+  on(".delete-theme-btn", "click", async (e) => {
+    const themeId = e.currentTarget.dataset.deleteTheme;
+    if (!confirmDialog("¿Eliminar este tema y todas sus preguntas de forma permanente?")) return;
+    await deleteGlobalThemeFromFirestore(themeId);
+    S.themes = S.themes.filter((t) => t.id !== themeId);
+    render();
+  });
+
+  on(".toggle-derogate-btn", "click", async (e) => {
+    const themeId = e.currentTarget.dataset.derogateQTheme;
+    const qId = e.currentTarget.dataset.derogateQId;
+    const updatedThemes = S.themes.map((t) => {
+      if (t.id !== themeId) return t;
+      return { ...t, questionsList: (t.questionsList || []).map((q) => q.id === qId ? { ...q, isDerogated: !q.isDerogated, lastModifiedAt: Date.now() } : q), updatedAt: Date.now() };
+    });
+    await saveThemesList(updatedThemes);
+    render();
+  });
+
+  on(".delete-question-btn", "click", async (e) => {
+    const themeId = e.currentTarget.dataset.deleteQTheme;
+    const qId = e.currentTarget.dataset.deleteQId;
+    if (!confirmDialog("¿Eliminar esta pregunta de forma permanente?")) return;
+    const updatedThemes = S.themes.map((t) => t.id === themeId ? { ...t, questionsList: (t.questionsList || []).filter((q) => q.id !== qId), updatedAt: Date.now() } : t);
+    await saveThemesList(updatedThemes);
+    render();
+  });
+
+  on(".edit-question-btn", "click", (e) => {
+    S.editingQuestion = { themeId: e.currentTarget.dataset.editQTheme, qIndex: Number(e.currentTarget.dataset.editQIndex) };
+    render();
+  });
+  document.getElementById("close-edit-question-btn")?.addEventListener("click", () => { S.editingQuestion = null; render(); });
+  document.getElementById("cancel-edit-question-btn")?.addEventListener("click", () => { S.editingQuestion = null; render(); });
+  document.getElementById("edit-question-backdrop")?.addEventListener("click", (e) => { if (e.target.id === "edit-question-backdrop") { S.editingQuestion = null; render(); } });
+  document.getElementById("edit-question-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const { themeId, qIndex } = S.editingQuestion;
+    const questionText = document.getElementById("eq-questionText").value.trim();
+    const options = document.getElementById("eq-options").value.split("\n").map((s) => s.trim()).filter(Boolean);
+    const correctOptionIndex = Number(document.getElementById("eq-correctIndex").value);
+    const explanation = document.getElementById("eq-explanation").value.trim();
+    const isDerogated = document.getElementById("eq-derogated").checked;
+    if (options.length < 2 || correctOptionIndex < 0 || correctOptionIndex >= options.length) { toast("Revisa las opciones y el índice correcto.", "error"); return; }
+
+    const updatedThemes = S.themes.map((t) => {
+      if (t.id !== themeId) return t;
+      const list = [...(t.questionsList || [])];
+      list[qIndex] = { ...list[qIndex], questionText, options, correctOptionIndex, explanation, isDerogated, isModifiedByPreparador: true, lastModifiedAt: Date.now() };
+      return { ...t, questionsList: list, updatedAt: Date.now() };
+    });
+    await saveThemesList(updatedThemes);
+    S.editingQuestion = null;
+    toast("Pregunta actualizada.", "success");
+    render();
+  });
+
+  // --- Admin: alumnos ---
+  document.getElementById("add-student-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = document.getElementById("student-email-input").value.trim();
+    const oppId = document.getElementById("student-opp-input").value;
+    try {
+      await addAuthorizedEmail(email, oppId);
+      S.authorizedStudentsList.push({ email: email.toLowerCase(), oppositionId: oppId, authorizedAt: Date.now() });
+      toast(`${email} autorizado.`, "success");
+      render();
+    } catch (err) {
+      toast("Error al autorizar: " + (err?.message || err), "error");
+    }
+  });
+  on(".remove-student-btn", "click", async (e) => {
+    const email = e.currentTarget.dataset.removeStudent;
+    if (!confirmDialog(`¿Quitar el acceso a ${email}?`)) return;
+    await removeAuthorizedEmail(email);
+    S.authorizedStudentsList = S.authorizedStudentsList.filter((s) => s.email !== email);
+    render();
+  });
+
+  // Chart.js weekly stats
+  const canvas = document.getElementById("weekly-chart");
+  if (canvas) {
+    const data = getWeeklyStatsData();
+    new Chart(canvas, {
+      type: "bar",
+      data: {
+        labels: data.map((d) => new Date(d.date + "T00:00:00").toLocaleDateString("es-ES", { weekday: "short" })),
+        datasets: [{ label: "XP", data: data.map((d) => d.xp), backgroundColor: "#10b981", borderRadius: 6 }],
+      },
+      options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true, ticks: { precision: 0 } } } },
+    });
+  }
+}
+
+// ============================================================================
+// INICIALIZACIÓN
+// ============================================================================
+
+function loadLocalOnly() {
+  const savedStats = localStorage.getItem("opolex_user_stats");
+  if (savedStats) {
+    try { S.stats = JSON.parse(savedStats); } catch {}
+  }
+  const savedThemes = localStorage.getItem("opolex_themes_v2_cache");
+  if (savedThemes) {
+    try { S.themes = JSON.parse(savedThemes); } catch {}
+  }
+  if (S.oppositions.length === 0) {
+    S.oppositions = [{ id: DEFAULT_OPPOSITION_ID, name: "Ingeniero Técnico Agrícola (Castilla-La Mancha)" }];
+  }
+  S.isCheckingAuth = false;
+}
+
+async function loadAllData(uid) {
+  const [oppositions, themes, remoteStats] = await Promise.all([
+    loadOppositionsFromFirestore(),
+    loadGlobalThemesFromFirestore(),
+    loadUserStatsFromFirestore(uid),
+  ]);
+  S.oppositions = oppositions;
+  S.themes = themes;
+  localStorage.setItem("opolex_themes_v2_cache", JSON.stringify(themes));
+
+  if (remoteStats) {
+    S.stats = { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [], mascotImage: null, ...remoteStats };
+  } else {
+    const savedStats = localStorage.getItem("opolex_user_stats");
+    if (savedStats) {
+      try { S.stats = JSON.parse(savedStats); } catch {}
+    }
+    await saveUserStatsToFirestore(uid, S.stats);
+  }
+
+  if (!S.oppositions.some((o) => o.id === S.activeOppositionId)) {
+    S.activeOppositionId = S.oppositions[0]?.id || DEFAULT_OPPOSITION_ID;
+  }
+
+  if (isAdmin()) {
+    S.isLoadingStudents = true;
+    S.authorizedStudentsList = await loadAuthorizedStudents();
+    S.isLoadingStudents = false;
+  }
+}
+
+onAuthStateChanged(auth, async (fbUser) => {
+  if (S.isDemo) return; // el modo demo no usa Firebase Auth
+  S.isCheckingAuth = true;
+  render();
+
+  if (fbUser) {
+    S.user = { uid: fbUser.uid, email: fbUser.email };
+    try {
+      const authorized = await checkIfEmailAuthorized(fbUser.email);
+      if (!authorized) {
+        S.authError = "Tu correo todavía no ha sido autorizado por tu preparador.";
+        await signOut(auth);
+        S.user = null;
+        S.isCheckingAuth = false;
+        render();
+        return;
+      }
+      await loadAllData(fbUser.uid);
+    } catch (e) {
+      console.error("Error cargando datos iniciales:", e);
+      toast("No se pudo conectar con la base de datos. Revisa tu conexión.", "error");
+    }
+  } else {
+    S.user = null;
+  }
+  S.isCheckingAuth = false;
+  S.isSubmittingAuth = false;
+  render();
+});
+
+// Render inicial (pantalla de carga) mientras Firebase resuelve el estado de auth
+render();
+
+</script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((err) => console.warn("SW registration failed:", err));
+      });
+    }
+  </script>
+</body>
+</html>
