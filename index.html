@@ -298,7 +298,7 @@ const S = {
   derogatedSearchQuery: "",
 
   // Gamificación
-  stats: { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [] },
+  stats: { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [], excludedQuestionIds: [] },
 
   // Lección activa
   isLessonActive: false,
@@ -623,7 +623,8 @@ function startLesson(isReviewMode = false) {
   S.showSummaryScreen = false;
 
   if (isReviewMode) {
-    const activeWrong = (S.stats.failedQuestions || []).filter((item) => !item.question.isDerogated);
+    const excludedSet = new Set(S.stats.excludedQuestionIds || []);
+    const activeWrong = (S.stats.failedQuestions || []).filter((item) => !item.question.isDerogated && !excludedSet.has(item.question.id));
     if (activeWrong.length === 0) {
       toast("¡No tienes preguntas falladas activas para repasar!", "warn");
       S.isLessonActive = false;
@@ -646,10 +647,11 @@ function startLesson(isReviewMode = false) {
   }
 
   let allQuestions = [];
+  const excludedSet = new Set(S.stats.excludedQuestionIds || []);
   const selectedThemes = S.themes.filter((t) => activeIds.includes(t.id));
   selectedThemes.forEach((theme) => {
     (theme.questionsList || []).forEach((q) => {
-      if (!q.isDerogated) allQuestions.push({ ...q, themeId: theme.id, themeTitle: theme.title });
+      if (!q.isDerogated && !excludedSet.has(q.id)) allQuestions.push({ ...q, themeId: theme.id, themeTitle: theme.title });
     });
   });
 
@@ -781,6 +783,35 @@ function closeLesson() {
   S.isLessonActive = false;
   S.showSummaryScreen = false;
   S.currentQuestions = [];
+  render();
+}
+
+// Marca la pregunta actual como "no volver a preguntar" solo para este usuario
+// (no afecta a otros alumnos ni la borra del banco de preguntas del admin).
+function excludeCurrentQuestion() {
+  const q = S.currentQuestions[S.currentQuestionIndex];
+  if (!q) return;
+  if (!confirmDialog("¿Eliminar esta pregunta para ti? No volverá a salirte en futuras sesiones de estudio.")) return;
+
+  const excludedSet = new Set(S.stats.excludedQuestionIds || []);
+  excludedSet.add(q.id);
+  const updatedFailed = (S.stats.failedQuestions || []).filter((f) => f.question.id !== q.id);
+  saveUserStats({ ...S.stats, excludedQuestionIds: Array.from(excludedSet), failedQuestions: updatedFailed });
+
+  S.currentQuestions = S.currentQuestions.filter((_, i) => i !== S.currentQuestionIndex);
+  S.selectedOptionIndex = null;
+  S.isQuestionAnswered = false;
+
+  if (S.currentQuestions.length === 0) {
+    toast("Pregunta eliminada para ti. No quedaban más preguntas en esta sesión.", "info");
+    closeLesson();
+    return;
+  }
+  if (S.currentQuestionIndex >= S.currentQuestions.length) {
+    finishLesson();
+    return;
+  }
+  toast("Pregunta eliminada. No volverá a salirte.", "success");
   render();
 }
 
@@ -1200,7 +1231,10 @@ function renderLessonPanel() {
       <div class="bg-slate-50 p-5 rounded-2xl border border-slate-200">
         <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1.5 mb-1.5">
           <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400">Pregunta de Test</span>
-          ${q.themeTitle ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/50 px-2 py-0.5 rounded-md self-start truncate max-w-full sm:max-w-[70%]" title="${escapeHtml(q.themeTitle)}">📚 ${escapeHtml(q.themeTitle)}</span>` : ""}
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${q.themeTitle ? `<span class="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200/50 px-2 py-0.5 rounded-md self-start truncate max-w-[140px] sm:max-w-[220px]" title="${escapeHtml(q.themeTitle)}">📚 ${escapeHtml(q.themeTitle)}</span>` : ""}
+            <button id="exclude-question-btn" title="Eliminar esta pregunta para ti (no volverá a salirte)" class="text-[11px] text-slate-400 hover:text-red-600 hover:bg-red-50 p-1.5 rounded-lg transition-colors">🗑️</button>
+          </div>
         </div>
         <p class="text-sm sm:text-base font-bold text-slate-800 mt-2 leading-relaxed">${escapeHtml(q.questionText)}</p>
       </div>
@@ -1215,6 +1249,14 @@ function renderLessonPanel() {
       </div>` : ""}
     </div>
   </div>`;
+}
+
+function findQuestionById(qId) {
+  for (const t of S.themes) {
+    const found = (t.questionsList || []).find((q) => q.id === qId);
+    if (found) return { question: found, theme: t };
+  }
+  return null;
 }
 
 function renderStatsTab() {
@@ -1278,6 +1320,24 @@ function renderStatsTab() {
           </div>
           <button data-remove-failed="${i}" class="remove-failed-btn text-[10px] font-bold text-slate-400 hover:text-red-600 shrink-0">✕</button>
         </div>`).join("")}
+      </div>`}
+    </div>
+
+    <div class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <h3 class="text-sm font-bold text-slate-800 mb-3">🗑️ Preguntas eliminadas por ti (${(S.stats.excludedQuestionIds || []).length})</h3>
+      ${(S.stats.excludedQuestionIds || []).length === 0 ? `<p class="text-xs text-slate-500 text-center py-6">No has eliminado ninguna pregunta todavía.</p>` : `
+      <div class="space-y-2 max-h-96 overflow-y-auto">
+        ${(S.stats.excludedQuestionIds || []).map((qId) => {
+          const found = findQuestionById(qId);
+          return `
+        <div class="border border-slate-100 rounded-xl p-3 flex justify-between items-start gap-2">
+          <div class="min-w-0">
+            <p class="text-xs font-semibold text-slate-700 line-clamp-2">${found ? escapeHtml(found.question.questionText) : "(Pregunta ya no disponible en el banco)"}</p>
+            ${found ? `<p class="text-[10px] text-slate-400 mt-1">${escapeHtml(found.theme.title)}</p>` : ""}
+          </div>
+          <button data-restore-excluded="${escapeHtml(qId)}" class="restore-excluded-btn text-[10px] font-bold text-emerald-600 hover:text-emerald-800 shrink-0">↩️ Restaurar</button>
+        </div>`;
+        }).join("")}
       </div>`}
     </div>
   </div>`;
@@ -1620,6 +1680,7 @@ function attachDynamicListeners() {
   document.getElementById("review-failed-btn")?.addEventListener("click", () => startLesson(true));
   document.getElementById("start-lesson-btn")?.addEventListener("click", () => startLesson(false));
   document.getElementById("close-lesson-btn")?.addEventListener("click", closeLesson);
+  document.getElementById("exclude-question-btn")?.addEventListener("click", excludeCurrentQuestion);
   document.getElementById("next-question-btn")?.addEventListener("click", nextQuestion);
   on(".answer-option-btn", "click", (e) => checkAnswer(Number(e.currentTarget.dataset.optionIndex)));
 
@@ -1653,6 +1714,12 @@ function attachDynamicListeners() {
 
   document.getElementById("derogated-search-input")?.addEventListener("input", (e) => { S.derogatedSearchQuery = e.target.value; render(); document.getElementById("derogated-search-input")?.focus(); });
   on(".remove-failed-btn", "click", (e) => removeFailedQuestion(Number(e.currentTarget.dataset.removeFailed)));
+  on(".restore-excluded-btn", "click", (e) => {
+    const qId = e.currentTarget.dataset.restoreExcluded;
+    const updated = (S.stats.excludedQuestionIds || []).filter((id) => id !== qId);
+    saveUserStats({ ...S.stats, excludedQuestionIds: updated });
+    render();
+  });
 
   // --- Admin: oposiciones ---
   document.getElementById("opposition-select")?.addEventListener("change", async (e) => {
@@ -1889,7 +1956,7 @@ async function loadAllData(uid) {
   localStorage.setItem("opolex_themes_v2_cache", JSON.stringify(themes));
 
   if (remoteStats) {
-    S.stats = { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [], ...remoteStats };
+    S.stats = { xp: 0, streak: 0, lastPlayedDate: null, history: [], failedQuestions: [], excludedQuestionIds: [], ...remoteStats };
   } else {
     const savedStats = localStorage.getItem("opolex_user_stats");
     if (savedStats) {
