@@ -386,7 +386,9 @@ function isAdmin() {
 }
 
 function getActiveThemes() {
-  return S.themes.filter((t) => (t.oppositionId || DEFAULT_OPPOSITION_ID) === S.activeOppositionId);
+  return S.themes
+    .filter((t) => (t.oppositionId || DEFAULT_OPPOSITION_ID) === S.activeOppositionId)
+    .sort((a, b) => (a.title || "").localeCompare(b.title || "", "es", { sensitivity: "base" }));
 }
 
 function getEffectiveSelectedThemeIds() {
